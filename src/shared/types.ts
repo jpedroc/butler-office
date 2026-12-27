@@ -80,3 +80,87 @@ export interface Project {
   sessions: Session[];
   updatedAt: string;
 }
+
+/* ------------------------- Pipes (visual dev pipelines) ------------------------- */
+
+export interface PipeStage {
+  id: string;
+  name: string;
+  /** Preferred connector id, or "auto" (route by capability). */
+  harness?: string;
+  /** Capability routed via the Office Bus (e.g. mobile_emulator → nitro). */
+  capability?: string;
+  /** Human approval gate: the stage pauses in waiting_approval. */
+  requiresApproval: boolean;
+  /** Short summary of what the stage does. */
+  instructions: string;
+  /** "before" (default): approve to run the stage (e.g. deploy). "after": the stage runs, then waits for you to validate its output (e.g. the plan). */
+  approvalTiming?: "before" | "after";
+  /** Where a failed review/test sends the run back (e.g. "codar"). Default: previous stage. */
+  onRejectStageId?: string;
+}
+
+export interface PipeTemplate {
+  id: string;
+  name: string;
+  description: string;
+  stages: PipeStage[];
+  enabled: boolean;
+}
+
+export type PipeStageStatus = "pending" | "running" | "waiting_approval" | "done" | "rejected";
+export type PipeRunStatus = "running" | "waiting_approval" | "done" | "rejected";
+
+export interface PipeRunStage {
+  id: string;
+  name: string;
+  preferredHarness?: string;
+  capability?: string;
+  requiresApproval: boolean;
+  instructions: string;
+  status: PipeStageStatus;
+  /** Planned harness while pending, actual harness once delegated. */
+  harness?: string;
+  sessionId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  outputSummary?: string;
+  attempts: number;
+  approvalTiming?: "before" | "after";
+  onRejectStageId?: string;
+  /** Feedback/comments injected into this stage's next delegated prompt. */
+  notes?: string[];
+  /** Paused by the auto-loop guard: approving accepts the stage as is. */
+  guardPaused?: boolean;
+}
+
+export interface PipeHistoryEntry {
+  kind: "rollback" | "comment";
+  fromStageId: string;
+  toStageId: string;
+  by: "human" | "agent";
+  feedback: string;
+  at: string;
+}
+
+export interface PipeRun {
+  id: string;
+  pipeId: string;
+  pipeName: string;
+  projectId: string;
+  title: string;
+  status: PipeRunStatus;
+  /** Index of the current stage. */
+  current: number;
+  stages: PipeRunStage[];
+  log: string[];
+  /** Rollbacks and feedback (human or agent). */
+  history: PipeHistoryEntry[];
+  /** Agent-triggered rollbacks allowed before pausing for a human (default 3). */
+  maxAutoLoops: number;
+  autoLoops: number;
+  /** Visible warning (e.g. auto-loop limit reached). */
+  warning?: string;
+  createdAt: string;
+  updatedAt: string;
+}

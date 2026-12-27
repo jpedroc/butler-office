@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Project, Session } from "../../shared/types";
+import type { PipeRun, Project, Session } from "../../shared/types";
+import { HarnessBadge, StageDots, isActiveRun, runProgress } from "./Pipes";
 import { api, type ConnectorView } from "../api";
 import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
 import { Badge, STATUS_LABEL } from "../ui";
@@ -7,13 +8,15 @@ import { Badge, STATUS_LABEL } from "../ui";
 interface Props {
   projects: Project[];
   connectors: ConnectorView[];
+  pipeRuns: PipeRun[];
+  onOpenPipe: (runId: string) => void;
   refresh: () => void;
   notify: (msg: string, error?: boolean) => void;
 }
 
 const FOCUS_PRESETS = ["Back", "Front", "API", "Incidente", "Obs", "Review", "Emulador", "Docs", "Testes"];
 
-export function Escritorio({ projects, connectors, refresh, notify }: Props) {
+export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, refresh, notify }: Props) {
   const [night, setNight] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => orderRooms(projects)[0]?.id ?? null);
   const [chat, setChat] = useState("");
@@ -132,6 +135,26 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
               <Badge tone="blue">{active(project).length} sessões ativas</Badge>
             </header>
             <div className="card-body">
+              {pipeRuns
+                .filter((r) => r.projectId === project.id && isActiveRun(r))
+                .map((r) => {
+                  const pr = runProgress(r);
+                  const st = r.stages[r.current];
+                  return (
+                    <div key={r.id} className={"pipe-strip " + r.status}>
+                      <div className="pipe-strip-head">
+                        <span>
+                          🛤️ <strong>Pipe: {r.pipeName}</strong> · {pr.pos}/{pr.total} {pr.stage} <HarnessBadge id={st?.harness} connectors={connectors} />
+                        </span>
+                        <button className="btn small" onClick={() => onOpenPipe(r.id)}>Ver pipe →</button>
+                      </div>
+                      <div className="pipe-strip-body">
+                        <StageDots run={r} />
+                        <span className="muted small">{r.status === "waiting_approval" ? "🔒 aguardando sua aprovação" : r.title}</span>
+                      </div>
+                    </div>
+                  );
+                })}
               <form
                 className="spawn"
                 onSubmit={(e) => {

@@ -9,6 +9,7 @@ import {
   STARTER_AGENTS,
   STARTER_GATES,
   STARTER_HOOKS,
+  STARTER_PIPES,
   STARTER_SKILLS,
   projectNote,
   skillMarkdown,
@@ -29,6 +30,7 @@ export const BRAIN_DIRS = [
   "06-Setup/agents",
   "06-Setup/hooks",
   "06-Setup/gates",
+  "06-Setup/pipes",
   "06-Setup/skills/active",
   "06-Setup/skills/drafts",
   "06-Setup/skills/archived",
@@ -53,6 +55,7 @@ export async function initBrain(dir: string, opts: { projects?: ProjectSeed[] } 
     ...STARTER_AGENTS.map((a): [string, string] => ["06-Setup/agents/" + a.id + ".json", JSON.stringify(a, null, 2) + "\n"]),
     ...STARTER_HOOKS.map((h): [string, string] => ["06-Setup/hooks/" + h.id + ".json", JSON.stringify(h, null, 2) + "\n"]),
     ...STARTER_GATES.map((g): [string, string] => ["06-Setup/gates/" + g.id + ".json", JSON.stringify(g, null, 2) + "\n"]),
+    ...STARTER_PIPES.map((p): [string, string] => ["06-Setup/pipes/" + p.id + ".json", JSON.stringify(p, null, 2) + "\n"]),
     ...STARTER_SKILLS.map((s): [string, string] => [
       "06-Setup/skills/" + (s.status === "active" ? "active" : "drafts") + "/" + s.id + ".md",
       skillMarkdown(s),

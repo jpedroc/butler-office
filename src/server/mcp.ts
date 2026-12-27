@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import type { OfficeBus } from "./bus.js";
 import { CONNECTOR_PRESETS } from "../connectors/custom.js";
+import type { CreatePipeInput } from "./pipes.js";
 import { HOOK_EVENTS, type GateTrigger, type HookEvent } from "../shared/types.js";
 
 interface JsonRpcRequest {
@@ -128,6 +129,60 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
         await bus.removeConnector(str(a.id) ?? "");
         return { removed: str(a.id) };
       },
+    },
+    {
+      name: "list_pipes",
+      description: "Lista templates de pipe (etapas, harness, gates) e os pipe runs (opcionalmente de um projeto).",
+      inputSchema: obj({ projectId: s }),
+      handler: async (a) => ({ templates: await bus.pipes.list(), runs: await bus.pipes.runs({ projectId: str(a.projectId) }) }),
+    },
+    {
+      name: "create_pipe",
+      description: "Cria um template de pipe. stages: [{ name, harness ('auto' ou id do conector), capability, requiresApproval, instructions }].",
+      inputSchema: obj(
+        {
+          name: s,
+          description: s,
+          stages: {
+            type: "array",
+            items: obj(
+              { name: s, harness: s, capability: s, requiresApproval: { type: "boolean" }, approvalTiming: { type: "string", enum: ["before", "after"] }, onRejectStageId: s, instructions: s },
+              ["name"],
+            ),
+          },
+        },
+        ["name", "stages"],
+      ),
+      handler: async (a) => bus.pipes.create(a as CreatePipeInput),
+    },
+    {
+      name: "start_pipe",
+      description: "Dispara um pipe num projeto. Cada etapa é delegada pelo Office Bus (roteamento, worktrees, hooks); etapas com gate pausam para aprovação.",
+      inputSchema: obj({ pipeId: s, projectId: s, title: s }, ["pipeId", "projectId"]),
+      handler: async (a) => bus.pipes.start({ pipeId: str(a.pipeId) ?? "", projectId: str(a.projectId) ?? "", title: str(a.title) }),
+    },
+    {
+      name: "approve_pipe_stage",
+      description:
+        "Decisão humana na etapa atual. Sem reject: aprova e continua (comment vira contexto da próxima etapa). Com reject=true: pede ajuste com feedback e volta para targetStageId (a própria etapa = refazer; omitido = onRejectStageId ou etapa anterior).",
+      inputSchema: obj({ runId: s, comment: s, reject: { type: "boolean" }, feedback: s, targetStageId: s }, ["runId"]),
+      handler: async (a) =>
+        a.reject === true
+          ? bus.pipes.reject(str(a.runId) ?? "", { feedback: str(a.feedback) ?? str(a.comment), targetStageId: str(a.targetStageId), by: "human" })
+          : bus.pipes.approve(str(a.runId) ?? "", { comment: str(a.comment) }),
+    },
+    {
+      name: "reject_pipe_stage",
+      description:
+        "Para agentes: a etapa atual (ex.: Revisar/Testar) encontrou problemas. Envia o run de volta para onRejectStageId (ex.: Codar) com os achados em reason. Respeita maxAutoLoops: passou do limite, pausa para decisão humana.",
+      inputSchema: obj({ runId: s, reason: s, targetStageId: s }, ["runId", "reason"]),
+      handler: async (a) => bus.pipes.stageFail(str(a.runId) ?? "", { reason: str(a.reason) ?? "", targetStageId: str(a.targetStageId) }),
+    },
+    {
+      name: "advance_pipe",
+      description: "Conclui a etapa atual (se rodando) e inicia a próxima.",
+      inputSchema: obj({ runId: s }, ["runId"]),
+      handler: async (a) => bus.pipes.advance(str(a.runId) ?? ""),
     },
     {
       name: "sync_hooks",

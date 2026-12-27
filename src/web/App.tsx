@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Project } from "../shared/types";
+import type { PipeRun, Project } from "../shared/types";
 import { api, type ConnectorView } from "./api";
 import { Escritorio } from "./pages/Escritorio";
 import { Projetos } from "./pages/Projetos";
 import { AgentesSkills } from "./pages/AgentesSkills";
 import { HooksGates } from "./pages/HooksGates";
+import { Pipes } from "./pages/Pipes";
 
 const TABS = [
   { id: "escritorio", label: "Escritório", icon: "🏢" },
+  { id: "pipes", label: "Pipes", icon: "🛤️" },
   { id: "projetos", label: "Projetos & Conectores", icon: "🔌" },
   { id: "agentes", label: "Agentes & Skills", icon: "🤖" },
   { id: "hooks", label: "Hooks & Gates", icon: "🚧" },
@@ -24,13 +26,16 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [connectors, setConnectors] = useState<ConnectorView[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [pipeRuns, setPipeRuns] = useState<PipeRun[]>([]);
+  const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [p, c] = await Promise.all([api.projects(), api.connectors()]);
+      const [p, c, r] = await Promise.all([api.projects(), api.connectors(), api.pipeRuns()]);
       setProjects(p);
       setConnectors(c);
+      setPipeRuns(r);
       setLoaded(true);
     } catch {
       /* server restarting — try again on next tick */
@@ -76,7 +81,19 @@ export function App() {
         {!loaded ? (
           <div className="loading">Carregando escritório…</div>
         ) : tab === "escritorio" ? (
-          <Escritorio projects={projects} connectors={connectors} refresh={() => void refresh()} notify={notify} />
+          <Escritorio
+            projects={projects}
+            connectors={connectors}
+            pipeRuns={pipeRuns}
+            onOpenPipe={(id) => {
+              setSelectedRun(id);
+              setTab("pipes");
+            }}
+            refresh={() => void refresh()}
+            notify={notify}
+          />
+        ) : tab === "pipes" ? (
+          <Pipes projects={projects} connectors={connectors} runs={pipeRuns} selectedRunId={selectedRun} onSelectRun={setSelectedRun} refresh={() => void refresh()} notify={notify} />
         ) : tab === "projetos" ? (
           <Projetos projects={projects} connectors={connectors} refresh={() => void refresh()} notify={notify} />
         ) : tab === "agentes" ? (

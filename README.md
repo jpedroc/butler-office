@@ -2,6 +2,7 @@
 
 Um escritório **local-first** para orquestrar vários agentes de código (Codex, Cursor, Claude Code, Nitro, Copilot…) num só lugar, com:
 
+- **Pipes visuais** — pipelines de etapas (Planejar → … → Implantar) delegadas pelo Office Bus, com trilha visual, selo do harness por etapa e gate humano antes de implantar.
 - **Conectores de harness plugáveis** — sem código (YAML, UI, API ou MCP; presets OpenCode/Hermes) ou um arquivo TS; capacidades exclusivas são roteadas sozinhas (ex.: `mobile_emulator` → **Nitro**) e cada conector traduz os hooks canônicos para o formato nativo.
 - **Várias sessões do mesmo harness por projeto** — cada personagem é uma sessão com foco próprio (`Back`, `Incidente`, `Front`, `Obs`…).
 - **Setup Inteligente** — detecta runners, varre seus repositórios e pré-preenche o segundo cérebro sem sobrescrever nada.
@@ -132,6 +133,25 @@ curl -s http://127.0.0.1:4747/mcp -H 'content-type: application/json' \
 
 Ferramentas: `list_projects`, `get_project`, `update_project_status` (com `expectedVersion`), `delegate_task`, `handoff`, `list_connectors`, `list_agents`, `list_skills`, `propose_skill`, `create_agent`, `create_skill`, `create_hook`, `create_gate`, `sync_hooks`, `log_learning`.
 
+## Pipes visuais (pipelines de desenvolvimento)
+
+Um **Pipe** é uma sequência de etapas, e cada etapa roda num harness: `Planejar → Documentar → Codar → Testar → Revisar → Preparar implantação → Implantar`. Toda etapa é delegada pelo **Office Bus**, então valem roteamento por capacidade (`mobile_emulator` → **Nitro**), worktrees isolados e hooks, e cada etapa vira uma sessão de verdade na sala do projeto.
+
+- **Templates** em `<brainDir>/06-Setup/pipes/*.json`. O setup cria dois (sem sobrescrever os seus): **Entrega Completa** (7 etapas) e **Hotfix / Incidente** (4 etapas). Na Entrega Completa, **Planejar** e **Implantar** têm gate humano.
+- **Gate humano**: a etapa para em `waiting_approval` até você clicar em **✅ Aprovar e continuar**. **⏭ Avançar etapa** encerra a etapa atual e passa para a próxima.
+- **UI**: a aba **Pipes** mostra a trilha visual (verde = concluída, âmbar pulsando = rodando, 🔒 = aguardando aprovação), o selo do harness em cada etapa (`CL`, `CR`, `CX`, `NI`, `CP`), o detalhe e o log ao clicar numa etapa, a barra **Disparar Pipe** e o construtor **+ Novo pipe**. No **Escritório**, a sala mostra uma faixa compacta do tipo `Pipe: Entrega Completa · 5/7 Revisar`.
+- **Feedback humano e volta inteligente**:
+  - O **Planejar** roda e espera você validar o plano (`approvalTiming: "after"`). O **Implantar** só roda com aprovação.
+  - Ao aprovar, o comentário vira contexto da próxima etapa.
+  - **Pedir ajuste / Voltar** envia o feedback e um destino: refazer a etapa ou voltar para qualquer etapa anterior. Sem destino, vale o `onRejectStageId` da etapa (Testar e Revisar → **Codar**) ou a etapa anterior.
+  - As etapas depois do destino voltam para `pendente`, o feedback entra no prompt da nova sessão e tudo fica registrado em `run.history`.
+  - Agentes também reprovam: `POST /api/pipe-runs/:id/stage-fail` ou o MCP `reject_pipe_stage` com `{ reason }`. Depois de `maxAutoLoops` voltas automáticas (padrão 3), o run pausa e mostra um aviso para você decidir.
+- **API**: `GET/POST /api/pipes`, `DELETE /api/pipes/:id`, `GET/POST /api/pipe-runs` e `POST /api/pipe-runs/:id/{advance,approve,reject,stage-fail}` (`approve` aceita `{ comment }`; `reject` aceita `{ feedback, targetStageId }`).
+- **MCP**: `create_pipe`, `start_pipe`, `approve_pipe_stage` (`comment`, ou `reject: true` + `feedback` + `targetStageId`), `reject_pipe_stage` (agentes), `advance_pipe` e `list_pipes`.
+- **Chat**: `rodar pipe hotfix: erro 500 no login` · `criar pipe Release: Codar @codex, Revisar @claude, Publicar @copilot com gate`.
+
+Os runs ficam em `<brainDir>/.butler-office/pipe-runs.json`. Etapas sem gate avançam sozinhas quando a sessão termina.
+
 ## Conectores sem código (OpenCode, Hermes, …)
 
 Qualquer harness de CLI pluga **sem escrever código**. Ganha de graça: health check do CLI (Setup Inteligente), fallback de simulação, hooks via wrapper Butler (`.butler-office/hooks/<id>.wrapper.json`), roteamento por capacidade, sala no escritório (uniforme na cor + badge), `+ Sessão` e handoff.
@@ -193,6 +213,10 @@ Registre em `BUILTIN_CONNECTORS` (`src/connectors/index.ts`) ou em runtime com `
 | Conectores sem código | OpenCode no escritório |
 |---|---|
 | ![](docs/screenshots/05-conectores-declarativos.png) | ![](docs/screenshots/06-escritorio-opencode.png) |
+
+| Pipes visuais | Escritório com pipe ativo |
+|---|---|
+| ![](docs/screenshots/07-pipes-visuais.png) | ![](docs/screenshots/08-escritorio-com-pipe.png) |
 
 ## Licença
 
