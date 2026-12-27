@@ -1,0 +1,42 @@
+{
+  "name": "butler-office",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Escritório do Mordomo — local-first multi-agent office with pluggable harness connectors, Office Bus MCP and a 16-bit pixel-art UI.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch --ignore ./demo-brain/** src/server/index.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && tsc -p tsconfig.server.json",
+    "start": "node dist/server/server/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "init-brain": "tsx src/setup/cli.ts",
+    "screenshots": "node scripts/screenshots.mjs",
+    "setup": "tsx src/setup/setup-cli.ts",
+    "sync-hooks": "tsx src/setup/sync-hooks-cli.ts"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "yaml": "^2.6.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/supertest": "^6.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.49.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "supertest": "^7.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
