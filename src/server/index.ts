@@ -13,7 +13,7 @@ const config = loadConfig();
 const init = await initBrain(config.brainDir, { projects: config.demo ? DEMO_PROJECTS : [] });
 
 const webDir = isDev ? undefined : path.resolve(here, "../../web");
-const { app, bus } = createApp({ brainDir: config.brainDir, simulate: config.simulate, simulatedDelayMs: Number(process.env.BUTLER_SIM_DELAY_MS ?? 45000), webDir });
+const { app, bus } = createApp({ brainDir: config.brainDir, simulate: config.simulate, configConnectors: config.connectors, simulatedDelayMs: Number(process.env.BUTLER_SIM_DELAY_MS ?? 45000), webDir });
 
 if (config.demo) await seedDemo(bus);
 

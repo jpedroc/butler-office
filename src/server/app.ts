@@ -1,9 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { createDefaultRegistry, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
+import { CONNECTOR_PRESETS, createDefaultRegistry, registerDeclarativeConnectors, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
 import { HOOK_EVENTS, type Agent, type Gate, type Hook, type SkillStatus } from "../shared/types.js";
-import { GateBlockedError, OfficeBus } from "./bus.js";
+import { ForbiddenError, GateBlockedError, OfficeBus } from "./bus.js";
 import { mcpHandler } from "./mcp.js";
 import { discover, discoverAndBootstrap } from "../setup/discover.js";
 import { ConflictError, NotFoundError, ValidationError, type JsonDirStore } from "./store.js";
@@ -15,6 +15,8 @@ export interface AppOptions {
   simulatedDelayMs?: number;
   /** Directory with the built web UI (served statically when present). */
   webDir?: string;
+  /** Declarative connectors from butler-office.config.yaml ("connectors:"). */
+  configConnectors?: unknown[];
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -66,7 +68,10 @@ function crudRoutes<T extends { id: string; enabled: boolean; name: string }>(
 
 export function createApp(opts: AppOptions) {
   const registry = opts.registry ?? createDefaultRegistry({ simulate: opts.simulate });
-  const bus = new OfficeBus(opts.brainDir, registry, { simulatedDelayMs: opts.simulatedDelayMs });
+  // zero-code connectors: config first, then <brain>/06-Setup/connectors/*.json
+  const declarative = registerDeclarativeConnectors(registry, { brainDir: opts.brainDir, configDefs: opts.configConnectors, simulate: opts.simulate });
+  for (const err of declarative.errors) console.warn("[connectors] ignorado: " + err);
+  const bus = new OfficeBus(opts.brainDir, registry, { simulatedDelayMs: opts.simulatedDelayMs, simulate: opts.simulate });
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "1mb" }));
@@ -141,6 +146,26 @@ export function createApp(opts: AppOptions) {
     wrap(async (_req, res) => {
       const list = await Promise.all(registry.list().map(async (c) => ({ ...registry.info(c.id)!, health: await c.checkHealth() })));
       res.json(list);
+    }),
+  );
+  api.get("/connectors/presets", (_req, res) => {
+    res.json(CONNECTOR_PRESETS.map((p) => ({ ...p, registered: !!registry.get(p.id) })));
+  });
+  api.post(
+    "/connectors",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const preset = typeof b.preset === "string" ? CONNECTOR_PRESETS.find((p) => p.id === b.preset) : undefined;
+      if (typeof b.preset === "string" && !preset) throw new ValidationError("preset desconhecido: " + b.preset);
+      const info = await bus.registerConnector(preset ? { ...preset, ...b, preset: undefined } : b);
+      res.status(201).json({ ...info, health: await registry.get(info.id)!.checkHealth() });
+    }),
+  );
+  api.delete(
+    "/connectors/:id",
+    wrap(async (req, res) => {
+      await bus.removeConnector(String(req.params.id));
+      res.status(204).end();
     }),
   );
   api.post(
@@ -252,6 +277,7 @@ export function createApp(opts: AppOptions) {
       err instanceof NotFoundError ? 404
       : err instanceof ConflictError ? 409
       : err instanceof GateBlockedError ? 422
+      : err instanceof ForbiddenError ? 403
       : err instanceof ValidationError || err instanceof RoutingError ? 400
       : (err as { type?: string }).type === "entity.parse.failed" ? 400
       : 500;

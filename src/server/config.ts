@@ -12,6 +12,8 @@ export interface ButlerConfig {
   demo: boolean;
   /** Force simulated harness runs even if CLIs are installed. */
   simulate: boolean;
+  /** Declarative (zero-code) connectors from the "connectors:" list. */
+  connectors: unknown[];
 }
 
 export const DEFAULT_BRAIN_DIR = "demo-brain";
@@ -30,7 +32,7 @@ function loadDotEnv(cwd: string): void {
 
 export function loadConfig(cwd = process.cwd()): ButlerConfig {
   loadDotEnv(cwd);
-  let file: Partial<{ host: string; port: number; brainDir: string; simulate: boolean }> = {};
+  let file: Partial<{ host: string; port: number; brainDir: string; simulate: boolean; connectors: unknown[] }> = {};
   const cfgPath = path.join(cwd, "butler-office.config.yaml");
   if (existsSync(cfgPath)) file = (YAML.parse(readFileSync(cfgPath, "utf8")) as typeof file) ?? {};
   const brainRaw = process.env.BRAIN_DIR || file.brainDir || DEFAULT_BRAIN_DIR;
@@ -42,5 +44,6 @@ export function loadConfig(cwd = process.cwd()): ButlerConfig {
     brainDir,
     demo: brainDir === path.resolve(cwd, DEFAULT_BRAIN_DIR),
     simulate: process.env.BUTLER_SIMULATE === "1" || file.simulate === true,
+    connectors: Array.isArray(file.connectors) ? file.connectors : [],
   };
 }

@@ -3,6 +3,7 @@ import type { Project } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { Badge, Card, STATUS_LABEL, Toggle } from "../ui";
 import { SetupInteligente } from "./SetupInteligente";
+import { AddConnector } from "./AddConnector";
 
 interface Props {
   projects: Project[];
@@ -100,6 +101,26 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
                 <div className="row-title">
                   <strong>{c.name}</strong>
                   <Badge tone={c.health.mode === "cli" ? "green" : "yellow"}>{c.health.mode === "cli" ? "CLI instalado" : "simulação"}</Badge>
+                  {c.custom && <Badge tone="blue">sem código · {c.avatar.badge}</Badge>}
+                  {c.custom && c.origin !== "config" && (
+                    <button
+                      type="button"
+                      className="btn-remove"
+                      title={"Remover " + c.name}
+                      onClick={async () => {
+                        if (!window.confirm("Remover o conector " + c.name + "?")) return;
+                        try {
+                          await api.removeConnector(c.id);
+                          notify("Conector removido");
+                          refresh();
+                        } catch (e) {
+                          notify((e as Error).message, true);
+                        }
+                      }}
+                    >
+                      ✕ Remover
+                    </button>
+                  )}
                 </div>
                 <code className="small">$ {c.cliCommand}</code>
                 <div className="chips">
@@ -128,7 +149,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
             </li>
           ))}
         </ul>
-        <p className="muted small">Para plugar um novo harness, crie um arquivo em <code>src/connectors/</code> e registre no <code>ConnectorRegistry</code> (veja o README).</p>
+        <AddConnector connectors={connectors} refresh={refresh} notify={notify} />
       </Card>
     </div>
   );

@@ -42,10 +42,33 @@ const shots = [
     await page.waitForSelector(".sync-result");
     await page.waitForTimeout(3000);
   }],
+  ["Projetos & Conectores", "05-conectores-declarativos.png", true, async () => {
+    // zero-code connector: 1-click OpenCode preset
+    await page.waitForSelector(".connector");
+    const preset = page.getByRole("button", { name: /OpenCode/ }).first();
+    if (await preset.isEnabled()) await preset.click();
+    await page.locator(".connector", { hasText: "OpenCode" }).waitFor();
+    await page.getByRole("button", { name: "+ Adicionar conector (sem código)" }).click();
+    await page.getByPlaceholder("Nome (ex.: OpenCode)").fill("Meu Harness");
+    await page.getByPlaceholder("Comando CLI (ex.: opencode)").fill("meu-harness");
+    await page.waitForTimeout(3500); // let the toast fade
+  }],
+  ["Escritório", "06-escritorio-opencode.png", false, async () => {
+    await page.waitForSelector("canvas.office-canvas");
+    await page.locator(".legend-item", { hasText: "OpenCode" }).waitFor();
+    const box = await page.locator("canvas.office-canvas").boundingBox();
+    if (box) await page.mouse.click(box.x + box.width * (240 / 480), box.y + box.height * (60 / 272));
+    await page.getByLabel("Harness").selectOption("opencode");
+    await page.getByRole("button", { name: "+ Sessão" }).click();
+    await page.waitForTimeout(9000);
+  }],
 ];
 
 await page.goto(base + "/", { waitUntil: "networkidle" });
+// ONLY=05,06 captures just those prefixes
+const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
 for (const [label, file, full, ready] of shots) {
+  if (only && !only.some((p) => file.startsWith(p))) continue;
   await page.getByRole("tab", { name: label }).click();
   await ready();
   await page.waitForTimeout(500);

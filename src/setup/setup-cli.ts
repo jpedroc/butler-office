@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createDefaultRegistry } from "../connectors/index.js";
+import { createRegistry } from "../connectors/index.js";
 import { loadConfig } from "../server/config.js";
 import { discoverAndBootstrap } from "./discover.js";
 
@@ -19,7 +19,7 @@ if (!projectsDir) {
 const res = await discoverAndBootstrap({
   brainDir,
   projectsDir,
-  registry: createDefaultRegistry(),
+  registry: createRegistry({ brainDir, configDefs: config.connectors }).registry,
   harness: arg("harness"),
   ai: !process.argv.includes("--no-ai"),
 });
