@@ -13,7 +13,24 @@ import {
   type DeclarativeConnectorDef,
 } from "../connectors/custom.js";
 import type { ConnectorInfo } from "../connectors/types.js";
-import { WorktreeCoordinator, type Allocation } from "./worktree.js";
+import { portsInUse, WorktreeCoordinator, type Allocation } from "./worktree.js";
+import { InsightService, sampleTouchedFiles } from "./insights.js";
+import { existsSync } from "node:fs";
+
+export interface WorktreeInfo {
+  sessionId: string;
+  projectId: string;
+  harness: string;
+  focus: string;
+  branch: string;
+  path: string;
+  assignedPort?: number;
+  envIsolated: boolean;
+  dbIsolated: boolean;
+  real: boolean;
+  active: boolean;
+  cleaned: boolean;
+}
 import { PipeService } from "./pipes.js";
 
 export class ForbiddenError extends Error {}
@@ -121,6 +138,8 @@ export class OfficeBus {
   readonly coordinator: WorktreeCoordinator;
   /** Visual development pipelines (templates + runs). */
   readonly pipes: PipeService;
+  /** Conflicts, diffs, attention inbox and usage metrics. */
+  readonly insights: InsightService;
 
   constructor(
     readonly brainDir: string,
@@ -129,6 +148,7 @@ export class OfficeBus {
   ) {
     const setup = path.join(brainDir, "06-Setup");
     this.pipes = new PipeService(this, { autoRun: opts.pipeAutoRun });
+    this.insights = new InsightService(this);
     this.projects = new ProjectStore(brainDir);
     this.agents = new JsonDirStore<Agent>(path.join(setup, "agents"), (r) => ({
       id: r.id,
@@ -250,13 +270,16 @@ export class OfficeBus {
 
     const focus = (req.focus?.trim() || defaultFocus(capabilities)).slice(0, 14);
     const hookLines = await this.fireHooks("sessionStart", connector.id);
+    // dev-server ports are machine-wide: collect the ones held in other projects too
+    const otherPorts = portsInUse((await this.projects.list()).filter((p) => p.id !== project.id).flatMap((p) => p.sessions));
     let session!: Session;
     await this.projects.mutate(project.id, (p) => {
       const used = new Set(p.sessions.filter((s) => s.status === "running" || s.status === "waiting").map((s) => s.desk));
       let desk = 0;
       while (used.has(desk)) desk++;
       // planned against the fresh, locked state: concurrent writers never share a checkout
-      alloc = this.coordinator.plan({ projectId: p.id, repoPath: p.repoPath, harness: connector.id, taskId, capabilities, active: p.sessions, isolation });
+      alloc = this.coordinator.plan({ projectId: p.id, repoPath: p.repoPath, harness: connector.id, taskId, capabilities, active: p.sessions, isolation, usedPorts: otherPorts });
+      const hasRepo = !!p.repoPath && existsSync(path.join(p.repoPath, ".git"));
       session = {
         id: taskId,
         projectId: p.id,
@@ -272,16 +295,30 @@ export class OfficeBus {
         desk,
         startedAt: now(),
         routeReason: decision.reason,
+        assignedPort: alloc.assignedPort,
+        // demo/simulation: plausible file metadata so conflicts and diffs work out of the box
+        touchedFiles: hasRepo ? undefined : sampleTouchedFiles({ focus, task: req.prompt, capabilities }),
         log: [
           "📨 Mordomo → " + connector.name + " [" + focus + "] (" + decision.reason + ")",
-          ...(alloc.isolated ? ["🌿 worktree isolado: " + alloc.branch] : []),
+          ...(alloc.isolated ? ["🌿 worktree isolado: " + alloc.branch + (alloc.assignedPort ? " · porta :" + alloc.assignedPort : "")] : []),
           ...notes,
           ...hookLines,
         ],
       };
       return { status: "active", sessions: [...p.sessions, session] };
     });
-    await this.coordinator.materialize(alloc, project.repoPath);
+    const mat = await this.coordinator.materialize(alloc, project.repoPath, taskId);
+    if (alloc.real) {
+      const extra = [
+        ...(mat.envIsolated ? ["🔐 .env isolado: PORT=" + alloc.assignedPort + (mat.dbIsolated ? " + DATABASE_URL _wt_" + taskId : "")] : []),
+      ];
+      session = await this.patchSession(project.id, taskId, (cur) => ({
+        baseRef: mat.baseRef,
+        envIsolated: mat.envIsolated,
+        dbIsolated: mat.dbIsolated,
+        log: [...cur.log, ...extra],
+      }));
+    }
     await appendLine(this.sessionLog(taskId), session.log.join("\n"));
 
     const done = waiting || req.run === false ? Promise.resolve(session) : this.run(session);
@@ -308,7 +345,7 @@ export class OfficeBus {
     const lines = [...result.log, ...hookLines];
     await appendLine(this.sessionLog(session.id), lines.join("\n"));
     return this.patchSession(session.projectId, session.id, (s) =>
-      s.status === "running" ? { status: result.ok ? "done" : "error", log: [...s.log, ...lines] } : { log: [...s.log, ...lines] },
+      s.status === "running" ? { status: result.ok ? "done" : "error", finishedAt: now(), log: [...s.log, ...lines] } : { log: [...s.log, ...lines] },
     );
   }
 
@@ -324,7 +361,84 @@ export class OfficeBus {
   async stop(sessionId: string): Promise<Session> {
     const { project, session } = await this.findSession(sessionId);
     if (session.status !== "running" && session.status !== "waiting") throw new ValidationError("Sessão já encerrada");
-    return this.patchSession(project.id, sessionId, (cur) => ({ status: "done", log: [...cur.log, "⏹ encerrada manualmente"] }));
+    return this.patchSession(project.id, sessionId, (cur) => ({ status: "done", finishedAt: now(), log: [...cur.log, "⏹ encerrada manualmente"] }));
+  }
+
+  /** Diff review comment: goes into the session log AND its task context (any re-run/handoff carries it). */
+  async comment(sessionId: string, input: { file?: string; line?: number; comment?: string }): Promise<Session> {
+    const text = input.comment?.trim();
+    if (!text) throw new ValidationError("comment é obrigatório");
+    const file = input.file?.trim() || "geral";
+    await this.checkSecrets(text);
+    const { project } = await this.findSession(sessionId);
+    const where = file + (input.line ? ":" + input.line : "");
+    const line = "💬 review em " + where + " — " + text;
+    await appendLine(this.sessionLog(sessionId), line);
+    return this.patchSession(project.id, sessionId, (cur) => ({
+      comments: [...(cur.comments ?? []), { file, line: input.line, comment: text, at: now() }],
+      task: cur.task + "\n[Review humano] " + where + ": " + text,
+      log: [...cur.log, line],
+    }));
+  }
+
+  /** Worktree metadata (persisted with the sessions in .butler-office/state.json). */
+  async worktrees(): Promise<WorktreeInfo[]> {
+    const out: WorktreeInfo[] = [];
+    for (const p of await this.projects.list()) {
+      for (const s of p.sessions) {
+        if (!s.isolated || s.status === "handoff") continue;
+        out.push({
+          sessionId: s.id,
+          projectId: p.id,
+          harness: s.harness,
+          focus: s.focus,
+          branch: s.branch,
+          path: s.worktree,
+          assignedPort: s.assignedPort,
+          envIsolated: !!s.envIsolated,
+          dbIsolated: !!s.dbIsolated,
+          real: !!p.repoPath && !s.worktree.startsWith("("),
+          active: (s.status === "running" || s.status === "waiting") && !s.worktreeCleaned,
+          cleaned: !!s.worktreeCleaned,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Removes worktrees of finished sessions (branches/commits are kept) and frees their ports. */
+  async cleanupWorktrees(): Promise<{ removed: WorktreeInfo[]; freedPorts: number[] }> {
+    const removed: WorktreeInfo[] = [];
+    for (const p of await this.projects.list()) {
+      const activePaths = new Set(p.sessions.filter((s) => s.status === "running" || s.status === "waiting").map((s) => s.worktree));
+      const stale = p.sessions.filter((s) => s.isolated && !s.worktreeCleaned && s.status !== "running" && s.status !== "waiting" && !activePaths.has(s.worktree));
+      if (!stale.length) continue;
+      for (const s of stale) {
+        if (p.repoPath && existsSync(path.join(p.repoPath, ".git")) && path.resolve(s.worktree).startsWith(path.resolve(p.repoPath, ".worktrees"))) {
+          await this.coordinator.remove(p.repoPath, s.worktree);
+        }
+      }
+      const ids = new Set(stale.map((s) => s.id));
+      await this.projects.mutate(p.id, (cur) => ({
+        sessions: cur.sessions.map((s) => (ids.has(s.id) ? { ...s, worktreeCleaned: true, log: [...s.log, "🧹 worktree removido" + (s.assignedPort ? " · porta :" + s.assignedPort + " liberada" : "")] } : s)),
+      }));
+      for (const s of stale)
+        removed.push({
+          sessionId: s.id,
+          projectId: p.id,
+          harness: s.harness,
+          focus: s.focus,
+          branch: s.branch,
+          path: s.worktree,
+          assignedPort: s.assignedPort,
+          envIsolated: !!s.envIsolated,
+          dbIsolated: !!s.dbIsolated,
+          real: !!p.repoPath && !s.worktree.startsWith("("),
+          active: false,
+          cleaned: true,
+        });
+    }
+    return { removed, freedPorts: removed.map((r) => r.assignedPort).filter((x): x is number => !!x) };
   }
 
   /** Hands a session over to another harness, keeping its branch/worktree. */
@@ -341,7 +455,7 @@ export class OfficeBus {
     let next!: Session;
     await this.projects.mutate(project.id, (p) => {
       const sessions = p.sessions.map((s) =>
-        s.id === session.id ? { ...s, status: "handoff" as const, log: [...s.log, "🤝 handoff → " + target.name + (input.note ? ": " + input.note : "")] } : s,
+        s.id === session.id ? { ...s, status: "handoff" as const, finishedAt: now(), log: [...s.log, "🤝 handoff → " + target.name + (input.note ? ": " + input.note : "")] } : s,
       );
       next = {
         ...session,

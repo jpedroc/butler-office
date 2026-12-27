@@ -1,5 +1,5 @@
 import type { ConnectorInfo, HealthStatus, HookSyncResult } from "../connectors/types";
-import type { Agent, Gate, Hook, PipeRun, PipeTemplate, Project, Session, Skill } from "../shared/types";
+import type { Agent, FileConflict, Gate, Hook, InboxItem, PipeRun, PipeTemplate, Project, Session, SessionDiff, Skill, UsageMetrics } from "../shared/types";
 
 export type ConnectorView = ConnectorInfo & { health: HealthStatus };
 
@@ -66,6 +66,13 @@ export const api = {
   gates: () => req<Gate[]>("GET", "/api/gates"),
   createGate: (b: Partial<Gate>) => req<Gate>("POST", "/api/gates", b),
   toggleGate: (id: string) => req<Gate>("POST", "/api/gates/" + id + "/toggle"),
+  inbox: () => req<{ count: number; items: InboxItem[] }>("GET", "/api/inbox"),
+  metrics: () => req<UsageMetrics>("GET", "/api/metrics"),
+  conflicts: (projectId: string) => req<FileConflict[]>("GET", "/api/projects/" + projectId + "/conflicts"),
+  sessionDiff: (id: string) => req<SessionDiff>("GET", "/api/sessions/" + id + "/diff"),
+  commentSession: (id: string, b: { file?: string; line?: number; comment: string }) => req<Session>("POST", "/api/sessions/" + id + "/comment", b),
+  cleanupWorktrees: () => req<{ removed: { sessionId: string; assignedPort?: number }[]; freedPorts: number[] }>("POST", "/api/worktrees/cleanup"),
+  quick: (b: { projectId: string; prompt: string; harness?: string }) => req<{ mode: "quick"; agents: 1; session: Session; route: { harness: string; reason: string } }>("POST", "/api/quick", b),
   pipes: () => req<PipeTemplate[]>("GET", "/api/pipes"),
   createPipe: (b: { name: string; description?: string; stages: { name: string; harness?: string; capability?: string; requiresApproval?: boolean; instructions?: string }[] }) =>
     req<PipeTemplate>("POST", "/api/pipes", b),

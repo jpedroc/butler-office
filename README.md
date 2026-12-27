@@ -152,6 +152,23 @@ Um **Pipe** é uma sequência de etapas, e cada etapa roda num harness: `Planeja
 
 Os runs ficam em `<brainDir>/.butler-office/pipe-runs.json`. Etapas sem gate avançam sozinhas quando a sessão termina.
 
+## Multi-agente no dia a dia
+
+Tudo continua local (`127.0.0.1`), sem túnel. A interface também funciona em telas de celular.
+
+- **🔔 Atenção (N)**: o botão fica no topo de todas as abas e abre uma gaveta com o que depende de você: gates de pipe, sessões paradas em gate de merge/deploy, avisos de loop automático e conflitos de arquivo. Cada item tem ações de 1 clique: **Aprovar**, **Enviar feedback / Voltar**, **Ver diff** e **Ir para a sala / pipe**. API: `GET /api/inbox`. MCP: `get_inbox`.
+- **Worktrees com porta e `.env` próprios**: cada worktree paralelo recebe uma porta livre a partir de `:3001`. O checkout principal fica com a sua.
+  - Se o `.env` do repo é ignorado pelo git, ele é copiado para o worktree com `PORT` trocada. Um `DATABASE_URL` local (postgres/mysql em localhost ou arquivo sqlite) ganha o sufixo `_wt_<id>`; um banco remoto não é tocado.
+  - **🧹 Limpar worktrees encerrados** (`POST /api/worktrees/cleanup`) remove os diretórios de sessões encerradas e libera as portas. As branches ficam.
+- **Conflitos, diff e comentários**:
+  - `GET /api/projects/:id/conflicts` detecta arquivos mexidos por mais de uma sessão, via git real (ou arquivos de exemplo no demo). Salas e sessões mostram `⚠ Conflito em <arquivo>`.
+  - **Ver diff** abre o diff colorido da sessão (`GET /api/sessions/:id/diff`). Clique numa linha e use **Comentar e mandar p/ agente** (`POST /api/sessions/:id/comment`, `{ file, line?, comment }`): o comentário entra no contexto da sessão.
+  - MCP: `get_session_diff`, `comment_on_diff`.
+- **Resumo de Uso e Modo Rápido**:
+  - `GET /api/metrics` (MCP `get_metrics`) estima tempo e tokens por sessão, harness e pipe. A cota diária por harness vem de `BUTLER_DAILY_TOKENS` (padrão 250k).
+  - O resumo avisa sobre o **imposto de token**: pipes que trocam muito de harness gastam recarregando contexto (ex.: "Imposto de token: 4 trocas de harness").
+  - Na aba Pipes, **⚡ Modo Rápido (1 agente)** manda correções pequenas para uma única sessão (`POST /api/quick`). **🗺 Pipe Completo** fica para features maiores.
+
 ## Conectores sem código (OpenCode, Hermes, …)
 
 Qualquer harness de CLI pluga **sem escrever código**. Ganha de graça: health check do CLI (Setup Inteligente), fallback de simulação, hooks via wrapper Butler (`.butler-office/hooks/<id>.wrapper.json`), roteamento por capacidade, sala no escritório (uniforme na cor + badge), `+ Sessão` e handoff.
@@ -217,6 +234,10 @@ Registre em `BUILTIN_CONNECTORS` (`src/connectors/index.ts`) ou em runtime com `
 | Pipes visuais | Escritório com pipe ativo |
 |---|---|
 | ![](docs/screenshots/07-pipes-visuais.png) | ![](docs/screenshots/08-escritorio-com-pipe.png) |
+
+| Atenção + diff | Worktrees, uso e Modo Rápido |
+|---|---|
+| ![](docs/screenshots/09-inbox-atencao-e-diff.png) | ![](docs/screenshots/10-worktrees-metricas-modo-rapido.png) |
 
 ## Licença
 

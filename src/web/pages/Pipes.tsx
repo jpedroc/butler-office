@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { PipeRun, PipeRunStage, PipeTemplate, Project } from "../../shared/types";
+import type { PipeRun, PipeRunStage, PipeTemplate, Project, UsageMetrics } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { Badge, Card } from "../ui";
 
@@ -7,6 +7,7 @@ interface Props {
   projects: Project[];
   connectors: ConnectorView[];
   runs: PipeRun[];
+  metrics: UsageMetrics | null;
   selectedRunId: string | null;
   onSelectRun: (id: string) => void;
   refresh: () => void;
@@ -113,8 +114,10 @@ function StageControls({ run, index, act }: { run: PipeRun; index: number; act: 
   );
 }
 
-export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, refresh, notify }: Props) {
+export function Pipes({ projects, connectors, metrics, runs, selectedRunId, onSelectRun, refresh, notify }: Props) {
   const [templates, setTemplates] = useState<PipeTemplate[]>([]);
+  const [mode, setMode] = useState<"quick" | "full">("full");
+  const [quickHarness, setQuickHarness] = useState("auto");
   const [form, setForm] = useState({ projectId: "", pipeId: "", title: "" });
   const [stageIdx, setStageIdx] = useState<number | null>(null);
   const [builder, setBuilder] = useState<{ name: string; description: string; stages: { name: string; harness: string; requiresApproval: boolean }[] } | null>(null);
@@ -163,6 +166,13 @@ export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, 
           className="launch-form"
           onSubmit={(e) => {
             e.preventDefault();
+            if (mode === "quick") {
+              void act(async () => {
+                await api.quick({ projectId, prompt: form.title, harness: quickHarness === "auto" ? undefined : quickHarness });
+                setForm({ ...form, title: "" });
+              }, "⚡ 1 agente na tarefa — sem troca de harness");
+              return;
+            }
             void act(async () => {
               const r = await api.startPipe({ pipeId, projectId, title: form.title });
               onSelectRun(r.id);
@@ -170,19 +180,42 @@ export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, 
             }, "▶ Pipe disparado");
           }}
         >
-          <strong className="launch-title">🚀 Disparar Pipe</strong>
+          <strong className="launch-title">🚀 Disparar</strong>
+          <div className="mode-toggle" role="radiogroup" aria-label="Modo">
+            <button type="button" role="radio" aria-checked={mode === "quick"} className={mode === "quick" ? "on" : ""} onClick={() => setMode("quick")} title="Correções pequenas: 1 sessão focada, sem imposto de token">
+              ⚡ Modo Rápido (1 agente)
+            </button>
+            <button type="button" role="radio" aria-checked={mode === "full"} className={mode === "full" ? "on" : ""} onClick={() => setMode("full")} title="Features maiores: etapas, harnesses e gates">
+              🗺 Pipe Completo
+            </button>
+          </div>
           <select aria-label="Projeto" value={projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
-          <select aria-label="Pipe" value={pipeId} onChange={(e) => setForm({ ...form, pipeId: e.target.value })}>
-            {templates.map((t) => (
-              <option key={t.id} value={t.id}>{t.name} ({t.stages.length} etapas)</option>
-            ))}
-          </select>
-          <input aria-label="Título da tarefa" placeholder="Título da tarefa (ex.: Checkout mobile v2)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <button className="btn" type="submit" disabled={!projectId || !pipeId}>▶ Rodar pipe</button>
+          {mode === "full" ? (
+            <select aria-label="Pipe" value={pipeId} onChange={(e) => setForm({ ...form, pipeId: e.target.value })}>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>{t.name} ({t.stages.length} etapas)</option>
+              ))}
+            </select>
+          ) : (
+            <select aria-label="Agente" value={quickHarness} onChange={(e) => setQuickHarness(e.target.value)}>
+              <option value="auto">auto (por capacidade)</option>
+              {connectors.filter((c) => c.enabled).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          )}
+          <input
+            aria-label="Título da tarefa"
+            placeholder={mode === "quick" ? "Correção pequena (ex.: typo no rodapé)" : "Título da tarefa (ex.: Checkout mobile v2)"}
+            value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+            required={mode === "quick"}
+          />
+          <button className="btn" type="submit" disabled={!projectId || (mode === "full" && !pipeId)}>{mode === "quick" ? "⚡ Rodar rápido" : "▶ Rodar pipe"}</button>
         </form>
       </section>
 
@@ -207,6 +240,10 @@ export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, 
         {run ? (
           <>
             {run.warning && <div className="loop-warning">{run.warning}</div>}
+            {(() => {
+              const u = metrics?.pipes.find((p) => p.runId === run.id);
+              return u?.tokenTaxWarning ? <div className="tax-warning">💸 {u.tokenTaxWarning}</div> : null;
+            })()}
             <div className="track" role="list" aria-label={"Etapas do pipe " + run.pipeName}>
               {run.stages.map((s, i) => (
                 <div key={s.id + i} className={"track-step " + s.status + (i === run.current && isActiveRun(run) ? " current" : "") + (i === sel ? " selected" : "")} role="listitem">
