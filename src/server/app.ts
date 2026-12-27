@@ -5,6 +5,7 @@ import { createDefaultRegistry, RoutingError, type ConnectorRegistry } from "../
 import { HOOK_EVENTS, type Agent, type Gate, type Hook, type SkillStatus } from "../shared/types.js";
 import { GateBlockedError, OfficeBus } from "./bus.js";
 import { mcpHandler } from "./mcp.js";
+import { discover, discoverAndBootstrap } from "../setup/discover.js";
 import { ConflictError, NotFoundError, ValidationError, type JsonDirStore } from "./store.js";
 
 export interface AppOptions {
@@ -72,7 +73,7 @@ export function createApp(opts: AppOptions) {
 
   const api = express.Router();
   api.get("/health", (_req, res) => {
-    res.json({ ok: true, name: "butler-office", brain: path.basename(opts.brainDir) });
+    res.json({ ok: true, name: "butler-office", brain: path.basename(opts.brainDir), brainDir: opts.brainDir });
   });
 
   // Projects & sessions
@@ -102,8 +103,8 @@ export function createApp(opts: AppOptions) {
   api.post(
     "/delegate",
     wrap(async (req, res) => {
-      const b = (req.body ?? {}) as { projectId?: string; prompt?: string; capabilities?: string[]; harness?: string; agentId?: string };
-      const r = await bus.delegate({ projectId: b.projectId ?? "", prompt: b.prompt ?? "", capabilities: b.capabilities, harness: b.harness, agentId: b.agentId });
+      const b = (req.body ?? {}) as { projectId?: string; prompt?: string; capabilities?: string[]; harness?: string; agentId?: string; focus?: string };
+      const r = await bus.delegate({ projectId: b.projectId ?? "", prompt: b.prompt ?? "", capabilities: b.capabilities, harness: b.harness, agentId: b.agentId, focus: b.focus });
       r.done.catch(() => undefined);
       res.status(202).json({ session: r.session, route: r.route });
     }),
@@ -125,6 +126,7 @@ export function createApp(opts: AppOptions) {
       res.json(r.session);
     }),
   );
+  api.post("/sessions/:id/stop", wrap(async (req, res) => res.json(await bus.stop(String(req.params.id)))));
   api.post(
     "/chat",
     wrap(async (req, res) => {
@@ -160,7 +162,18 @@ export function createApp(opts: AppOptions) {
   crudRoutes<Hook>(api, "/hooks", bus.hooks, (b, partial) => {
     if (b.event !== undefined && !HOOK_EVENTS.includes(b.event)) throw new ValidationError("evento inválido: " + b.event);
     if (!partial && !b.event) throw new ValidationError("event é obrigatório");
+    if (b.harnesses !== undefined && b.harnesses !== "all") {
+      if (!Array.isArray(b.harnesses) || !b.harnesses.length) throw new ValidationError("harnesses deve ser 'all' ou lista");
+      for (const h of b.harnesses) if (!registry.get(h)) throw new ValidationError("harness desconhecido: " + h);
+    }
   });
+  api.post(
+    "/hooks/sync",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { dir?: string; harnesses?: string[]; dryRun?: boolean };
+      res.json(await bus.syncHooks({ dir: b.dir, harnesses: b.harnesses, dryRun: b.dryRun }));
+    }),
+  );
   crudRoutes<Gate>(api, "/gates", bus.gates, (b) => {
     if (b.mode !== undefined && b.mode !== "block" && b.mode !== "warn") throw new ValidationError("mode deve ser block ou warn");
   });
@@ -178,13 +191,40 @@ export function createApp(opts: AppOptions) {
     "/skills",
     wrap(async (req, res) => {
       const b = (req.body ?? {}) as { name?: string; description?: string; body?: string };
-      await bus.checkSecrets((b.body ?? "") + " " + (b.description ?? ""));
-      res.status(201).json(await bus.skills.create({ name: b.name ?? "", description: b.description, body: b.body, source: "manual" }));
+      res.status(201).json(await bus.createSkill({ name: b.name ?? "", description: b.description, body: b.body, source: "manual" }));
     }),
   );
   api.post("/skills/:id/approve", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "active"))));
   api.post("/skills/:id/archive", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "archived"))));
   api.post("/skills/:id/restore", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "draft"))));
+
+  // Smart Setup
+  api.post(
+    "/setup/discover",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { projectsDir?: string; brainDir?: string };
+      if (!b.projectsDir?.trim()) throw new ValidationError("projectsDir é obrigatório");
+      try {
+        res.json(await discover({ projectsDir: b.projectsDir, brainDir: b.brainDir?.trim() || opts.brainDir, registry }));
+      } catch (e) {
+        throw new ValidationError((e as Error).message);
+      }
+    }),
+  );
+  api.post(
+    "/setup/bootstrap",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { projectsDir?: string; brainDir?: string; harness?: string; ai?: boolean };
+      if (!b.projectsDir?.trim()) throw new ValidationError("projectsDir é obrigatório");
+      if (b.harness && !registry.get(b.harness)) throw new ValidationError("harness desconhecido: " + b.harness);
+      try {
+        res.json(await discoverAndBootstrap({ projectsDir: b.projectsDir, brainDir: b.brainDir?.trim() || opts.brainDir, registry, harness: b.harness || undefined, ai: b.ai }));
+      } catch (e) {
+        if (e instanceof Error && /não encontrada/.test(e.message)) throw new ValidationError(e.message);
+        throw e;
+      }
+    }),
+  );
 
   api.post(
     "/learnings",

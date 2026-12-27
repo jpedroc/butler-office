@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Project } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { Badge, Card, STATUS_LABEL, Toggle } from "../ui";
+import { SetupInteligente } from "./SetupInteligente";
 
 interface Props {
   projects: Project[];
@@ -32,6 +33,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
   return (
     <div className="grid-2">
       <div className="stack">
+        <SetupInteligente connectors={connectors} refresh={refresh} notify={notify} />
         <Card title="Projetos" icon="📁">
           <ul className="list">
             {projects.map((p) => {
@@ -67,7 +69,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
         <Card title="Sessões multi-agente & worktrees" icon="🌿">
           <table className="table">
             <thead>
-              <tr><th>Projeto</th><th>Agente</th><th>Branch / worktree</th><th>Status</th></tr>
+              <tr><th>Projeto</th><th>Sessão</th><th>Branch / worktree</th><th>Status</th></tr>
             </thead>
             <tbody>
               {sessions.map((s) => {
@@ -75,7 +77,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
                 return (
                   <tr key={s.id}>
                     <td>{s.project}</td>
-                    <td>{s.harness}</td>
+                    <td><span className="focus">{s.focus}</span> <span className="muted small">{s.harness}</span></td>
                     <td>
                       <code>{s.branch}</code>
                       {s.isolated && <> <Badge tone="purple">isolado</Badge></>}
@@ -109,6 +111,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
                   ))}
                 </div>
                 {c.exclusiveCapabilities.length > 0 && <div className="muted small">Roteamento exclusivo: {c.exclusiveCapabilities.join(", ")} → {c.id}</div>}
+                <div className="muted small">🪝 hooks: {c.hookFile ? <><Badge tone="green">nativo</Badge> <code>{c.hookFile}</code> ({c.nativeHookEvents.join(", ")}) + wrapper p/ o resto</> : <Badge tone="yellow">wrapper Butler</Badge>}</div>
               </div>
               <Toggle
                 on={c.enabled}

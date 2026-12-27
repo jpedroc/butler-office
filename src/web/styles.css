@@ -144,3 +144,21 @@ input:focus, select:focus { outline: 3px solid var(--gold); outline-offset: 0; }
   .form-row { grid-template-columns: 1fr; }
   .tab { padding: 6px 8px; font-size: 12px; }
 }
+
+/* v1.1: sessions, hooks sync, smart setup */
+.agent-row { border-left-width: 6px; }
+.focus { background: var(--ink); color: #fff6d5; padding: 1px 6px; font-size: 12px; letter-spacing: 0.5px; text-transform: uppercase; }
+.avatar-dot { font-size: 10px; font-weight: 800; color: #fff; text-shadow: 1px 1px 0 #000; }
+.spawn { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-bottom: 8px; }
+.picker { display: flex; gap: 4px; flex-wrap: wrap; }
+.pick { font: inherit; font-size: 12px; font-weight: 700; padding: 3px 8px; border: 2px solid var(--line); background: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.pick.on { background: var(--gold); }
+.chip .swatch, .pick .swatch { width: 8px; height: 8px; border-width: 1px; vertical-align: middle; }
+.chip.ok { background: #d8f3dc; border-color: #2d6a4f; }
+.chip.off { background: #eee; color: #888; }
+.chip.draft { background: #fff1b8; border-color: #c99a00; }
+.setup-result h4 { margin: 12px 0 6px; font-size: 13px; }
+.summary { background: #fffaf0; border: 2px solid var(--line); padding: 8px; font-size: 13px; margin: 0; }
+.sync-result { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.sync-row { border: 2px solid var(--line); border-left-width: 6px; background: #fffaf0; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+.btn:disabled { opacity: 0.6; cursor: wait; }

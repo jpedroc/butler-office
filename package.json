@@ -15,7 +15,9 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "init-brain": "tsx src/setup/cli.ts",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "setup": "tsx src/setup/setup-cli.ts",
+    "sync-hooks": "tsx src/setup/sync-hooks-cli.ts"
   },
   "dependencies": {
     "express": "^4.21.2",

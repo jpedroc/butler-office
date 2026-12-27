@@ -1,4 +1,7 @@
 import type { Capability, ConnectorInfo, HarnessConnector } from "./types.js";
+import type { CanonicalEvent } from "./hooks.js";
+
+export const CANONICAL_EVENTS: CanonicalEvent[] = ["sessionStart", "postToolUse", "postToolUseFailure", "preCompact", "stop", "handoff"];
 
 export class RoutingError extends Error {}
 
@@ -100,6 +103,8 @@ export class ConnectorRegistry {
       exclusiveCapabilities: c.exclusiveCapabilities,
       avatar: c.avatar,
       enabled: this.isEnabled(c.id),
+      hookFile: c.hookFile,
+      nativeHookEvents: CANONICAL_EVENTS.filter((ev) => c.hookMode(ev) === "native"),
     };
   }
 }

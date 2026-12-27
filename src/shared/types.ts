@@ -18,6 +18,10 @@ export interface Hook {
   name: string;
   event: HookEvent;
   action: string;
+  /** Optional shell command; defaults to an echo of the action. */
+  command?: string;
+  /** "all" or specific harness ids (e.g. ["claude", "cursor"]). */
+  harnesses: "all" | string[];
   description?: string;
   enabled: boolean;
 }
@@ -51,6 +55,8 @@ export interface Session {
   id: string;
   projectId: string;
   harness: string;
+  /** Short focus/role shown on the nameplate (Back, Front, Incidente, Obs...). */
+  focus: string;
   agentId?: string;
   task: string;
   capabilities: string[];

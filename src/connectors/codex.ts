@@ -6,7 +6,8 @@ export const createCodexConnector = (simulate?: boolean) =>
     name: "Codex",
     cliCommand: "codex",
     capabilities: ["code_edit", "api_backend", "tests", "refactor"],
-    avatar: { body: "#3fa34d", hair: "#2b2b2b", accent: "#d8f3dc", glyph: "🟢" },
+    // Codex has no lifecycle hooks: Butler Office runs them around the CLI (butler-wrapper).
+    avatar: { body: "#3fa34d", hair: "#2b2b2b", accent: "#d8f3dc", glyph: "🟢", badge: "CX" },
     buildArgs: (t) => ["exec", t.prompt],
     simulate,
   });

@@ -1,7 +1,31 @@
-import type { ConnectorInfo, HealthStatus } from "../connectors/types";
+import type { ConnectorInfo, HealthStatus, HookSyncResult } from "../connectors/types";
 import type { Agent, Gate, Hook, Project, Session, Skill } from "../shared/types";
 
 export type ConnectorView = ConnectorInfo & { health: HealthStatus };
+
+export interface SetupRepo {
+  id: string;
+  name: string;
+  path: string;
+  stack: string[];
+  branch: string;
+  commits: { hash: string; date: string; subject: string }[];
+  dirtyFiles: number;
+  hasNote: boolean;
+}
+export interface SetupResult {
+  brainDir: string;
+  projectsDir: string;
+  runners: { id: string; name: string; cliCommand: string; installed: boolean }[];
+  repos: SetupRepo[];
+  brain: { notes: number; sessionLogs: number; learnings: number; skills: number };
+  harness?: string | null;
+  mode?: "ai" | "heuristic";
+  summary?: string;
+  notes?: { created: string[]; skipped: string[] };
+  draftSkills?: Skill[];
+  recommendedAgents?: Agent[];
+}
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -16,14 +40,16 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  health: () => req<{ ok: boolean; brainDir: string }>("GET", "/api/health"),
   projects: () => req<Project[]>("GET", "/api/projects"),
   createProject: (b: { name: string; description?: string; repoPath?: string }) => req<Project>("POST", "/api/projects", b),
   connectors: () => req<ConnectorView[]>("GET", "/api/connectors"),
   toggleConnector: (id: string) => req<ConnectorInfo>("POST", "/api/connectors/" + id + "/toggle"),
-  delegate: (b: { projectId: string; prompt: string; capabilities?: string[]; harness?: string }) =>
+  delegate: (b: { projectId: string; prompt: string; capabilities?: string[]; harness?: string; focus?: string }) =>
     req<{ session: Session; route: { harness: string; reason: string } }>("POST", "/api/delegate", b),
   handoff: (b: { sessionId: string; toHarness: string; note?: string }) => req<{ session: Session }>("POST", "/api/handoff", b),
   approve: (id: string) => req<Session>("POST", "/api/sessions/" + id + "/approve"),
+  stop: (id: string) => req<Session>("POST", "/api/sessions/" + id + "/stop"),
   chat: (b: { projectId: string; message: string }) => req<{ reply: string; session?: Session }>("POST", "/api/chat", b),
   agents: () => req<Agent[]>("GET", "/api/agents"),
   createAgent: (b: Partial<Agent>) => req<Agent>("POST", "/api/agents", b),
@@ -34,7 +60,10 @@ export const api = {
   hooks: () => req<Hook[]>("GET", "/api/hooks"),
   createHook: (b: Partial<Hook>) => req<Hook>("POST", "/api/hooks", b),
   toggleHook: (id: string) => req<Hook>("POST", "/api/hooks/" + id + "/toggle"),
+  syncHooks: (b: { dir?: string; harnesses?: string[] }) => req<{ dir: string; results: HookSyncResult[] }>("POST", "/api/hooks/sync", b),
   gates: () => req<Gate[]>("GET", "/api/gates"),
   createGate: (b: Partial<Gate>) => req<Gate>("POST", "/api/gates", b),
   toggleGate: (id: string) => req<Gate>("POST", "/api/gates/" + id + "/toggle"),
+  discover: (b: { projectsDir: string; brainDir?: string }) => req<SetupResult>("POST", "/api/setup/discover", b),
+  bootstrap: (b: { projectsDir: string; brainDir?: string; harness?: string }) => req<SetupResult>("POST", "/api/setup/bootstrap", b),
 };

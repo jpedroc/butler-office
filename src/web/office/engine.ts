@@ -1,6 +1,6 @@
 import type { AvatarSpec } from "../../connectors/types";
 import { drawCharacter, shade, BUTLER_AVATAR } from "./sprites";
-import { drawTag, drawText } from "./pixelFont";
+import { drawNameplate, drawTag, drawText } from "./pixelFont";
 
 export const W = 480;
 export const H = 272;
@@ -32,6 +32,8 @@ export interface DesiredEntity {
   avatar: AvatarSpec;
   target: Pt;
   label: string;
+  /** Harness badge (e.g. NI) drawn in the harness uniform colour. */
+  badge: string;
   status?: "running" | "waiting" | "idle";
   seated: boolean;
   room: number; // room index 0..5
@@ -95,6 +97,8 @@ export class OfficeEngine {
   rooms: RoomInfo[] = [];
   selected: RoomId | null = null;
   hover = -1;
+  /** Active sessions per top room that do not fit on the 4 desks. */
+  overflow: number[] = [0, 0, 0];
   private ents = new Map<string, Entity>();
   private packets: Packet[] = [];
   private bg: HTMLCanvasElement | null = null;
@@ -272,7 +276,7 @@ export class OfficeEngine {
     // labels + status bubbles
     for (const e of this.ents.values()) {
       const cx = e.x + 5;
-      drawTag(ctx, e.label, cx, e.y - 12, "rgba(20,16,30,0.82)", "#fff6d5");
+      drawNameplate(ctx, e.label, e.badge, e.avatar.body, cx, e.y - 12);
       if (e.status === "running" && e.seated && !e.path.length) {
         const dots = 1 + (Math.floor(t * 3 + e.x) % 3);
         for (let i = 0; i < dots; i++) {
@@ -287,6 +291,18 @@ export class OfficeEngine {
       }
     }
     drawTag(ctx, "MORDOMO", butler.x + 5, butler.y - 12, "rgba(193,18,31,0.9)", "#fff");
+
+    // +N overflow badges
+    this.overflow.forEach((n, r) => {
+      if (n <= 0) return;
+      const label = "+" + n;
+      const bx = r * ROOM_W + ROOM_W - 12 - label.length * 4;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(bx - 1, 41, label.length * 4 + 7, 11);
+      ctx.fillStyle = "#e63946";
+      ctx.fillRect(bx, 42, label.length * 4 + 5, 9);
+      drawText(ctx, label, bx + 3, 44, "#ffffff");
+    });
 
     // hover + selection
     const sel = this.rooms.findIndex((r) => r.id !== null && r.id === this.selected);

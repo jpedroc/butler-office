@@ -82,7 +82,7 @@ export function App() {
         ) : tab === "agentes" ? (
           <AgentesSkills connectors={connectors} notify={notify} />
         ) : (
-          <HooksGates notify={notify} />
+          <HooksGates connectors={connectors} notify={notify} />
         )}
       </main>
       {toast && <div className={"toast" + (toast.error ? " error" : "")}>{toast.msg}</div>}

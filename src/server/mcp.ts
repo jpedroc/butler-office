@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import type { OfficeBus } from "./bus.js";
+import { HOOK_EVENTS, type GateTrigger, type HookEvent } from "../shared/types.js";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -35,9 +36,9 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
     {
       name: "delegate_task",
       description: "Delega uma tarefa. Capacidades exclusivas (ex.: mobile_emulator) vão direto ao dono (nitro).",
-      inputSchema: obj({ projectId: s, prompt: s, capabilities: { type: "array", items: s }, harness: s, agentId: s }, ["projectId", "prompt"]),
+      inputSchema: obj({ projectId: s, prompt: s, capabilities: { type: "array", items: s }, harness: s, agentId: s, focus: s }, ["projectId", "prompt"]),
       handler: async (a) => {
-        const r = await bus.delegate({ projectId: str(a.projectId) ?? "", prompt: str(a.prompt) ?? "", capabilities: strArr(a.capabilities), harness: str(a.harness), agentId: str(a.agentId) });
+        const r = await bus.delegate({ projectId: str(a.projectId) ?? "", prompt: str(a.prompt) ?? "", capabilities: strArr(a.capabilities), harness: str(a.harness), agentId: str(a.agentId), focus: str(a.focus) });
         return { session: r.session, route: r.route };
       },
     },
@@ -59,13 +60,48 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
     { name: "list_agents", description: "Lista agentes configurados.", inputSchema: obj({}), handler: async () => bus.agents.list() },
     { name: "list_skills", description: "Lista skills (ativas, rascunhos, arquivadas).", inputSchema: obj({}), handler: async () => bus.skills.list() },
     {
-      name: "propose_skill",
-      description: "Propõe uma skill minerada. Sempre nasce como rascunho (gate de revisão humana).",
+      name: "create_agent",
+      description: "Mordomo cria um agente (harness e capacidades inferidos se omitidos).",
+      inputSchema: obj({ name: s, role: s, harness: s, capabilities: { type: "array", items: s }, description: s }, ["name"]),
+      handler: async (a) => bus.createAgent({ name: str(a.name) ?? "", role: str(a.role), harness: str(a.harness), capabilities: strArr(a.capabilities), description: str(a.description) }),
+    },
+    {
+      name: "create_skill",
+      description: "Mordomo cria uma skill. SEMPRE nasce como rascunho (gate de revisão humana).",
       inputSchema: obj({ name: s, description: s, body: s }, ["name"]),
-      handler: async (a) => {
-        await bus.checkSecrets((str(a.body) ?? "") + " " + (str(a.description) ?? ""));
-        return bus.skills.create({ name: str(a.name) ?? "", description: str(a.description), body: str(a.body), source: "mcp" });
-      },
+      handler: async (a) => bus.createSkill({ name: str(a.name) ?? "", description: str(a.description), body: str(a.body), source: "mcp" }),
+    },
+    {
+      name: "propose_skill",
+      description: "Alias de create_skill (skill minerada → rascunho).",
+      inputSchema: obj({ name: s, description: s, body: s }, ["name"]),
+      handler: async (a) => bus.createSkill({ name: str(a.name) ?? "", description: str(a.description), body: str(a.body), source: "mcp" }),
+    },
+    {
+      name: "create_hook",
+      description: "Mordomo cria um hook canônico. harnesses: 'all' ou lista (ex.: ['claude','cursor']).",
+      inputSchema: obj({ name: s, event: { type: "string", enum: HOOK_EVENTS }, action: s, command: s, harnesses: { oneOf: [{ type: "string", enum: ["all"] }, { type: "array", items: s }] } }, ["name"]),
+      handler: async (a) =>
+        bus.createHook({
+          name: str(a.name) ?? "",
+          event: str(a.event) as HookEvent | undefined,
+          action: str(a.action),
+          command: str(a.command),
+          harnesses: a.harnesses === undefined || a.harnesses === "all" ? "all" : strArr(a.harnesses) ?? [],
+        }),
+    },
+    {
+      name: "create_gate",
+      description: "Mordomo cria um gate (mode block|warn).",
+      inputSchema: obj({ name: s, mode: { type: "string", enum: ["block", "warn"] }, trigger: s, description: s }, ["name"]),
+      handler: async (a) =>
+        bus.createGate({ name: str(a.name) ?? "", mode: str(a.mode) as "block" | "warn" | undefined, trigger: str(a.trigger) as GateTrigger | undefined, description: str(a.description) }),
+    },
+    {
+      name: "sync_hooks",
+      description: "Traduz hooks canônicos para cada harness (.claude/settings.json, .cursor/hooks.json ou wrapper Butler).",
+      inputSchema: obj({ dir: s, harnesses: { type: "array", items: s }, dryRun: { type: "boolean" } }),
+      handler: async (a) => bus.syncHooks({ dir: str(a.dir), harnesses: strArr(a.harnesses), dryRun: a.dryRun === true }),
     },
     {
       name: "log_learning",

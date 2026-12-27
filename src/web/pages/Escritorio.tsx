@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Project, Session } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
-import { OfficeCanvas } from "../office/OfficeCanvas";
+import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
 import { Badge, STATUS_LABEL } from "../ui";
 
 interface Props {
@@ -11,19 +11,22 @@ interface Props {
   notify: (msg: string, error?: boolean) => void;
 }
 
+const FOCUS_PRESETS = ["Back", "Front", "API", "Incidente", "Obs", "Review", "Emulador", "Docs", "Testes"];
+
 export function Escritorio({ projects, connectors, refresh, notify }: Props) {
   const [night, setNight] = useState(false);
-  const [selected, setSelected] = useState<string | null>(projects[0]?.id ?? null);
+  const [selected, setSelected] = useState<string | null>(() => orderRooms(projects)[0]?.id ?? null);
   const [chat, setChat] = useState("");
   const [chatLog, setChatLog] = useState<{ who: "voce" | "mordomo"; text: string }[]>([
-    { who: "mordomo", text: "Olá! Diga o que precisa — eu escolho o agente certo." },
+    { who: "mordomo", text: "Olá! Peça uma tarefa ou diga 'criar skill/hook/gate/agente ...'." },
   ]);
   const [openLog, setOpenLog] = useState<string | null>(null);
+  const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
-  const sel = selected ?? projects[0]?.id ?? null;
+  const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
   const special = sel === "hub" || sel === "copa" || sel === "biblioteca";
-  const active = (p: Project) => p.sessions.filter((s) => s.status === "running" || s.status === "waiting");
+  const active = (p: Project) => p.sessions.filter(isActive).sort((a, b) => a.desk - b.desk);
   const allActive = projects.flatMap((p) => active(p).map((s) => ({ ...s, projectName: p.name })));
   const chatProject = project ?? projects[0];
   const conn = (id: string) => connectors.find((c) => c.id === id);
@@ -57,11 +60,13 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
     const st = STATUS_LABEL[s.status] ?? { text: s.status, tone: "neutral" as const };
     const others = connectors.filter((x) => x.enabled && x.id !== s.harness);
     return (
-      <li key={s.id} className="agent-row">
+      <li key={s.id} className="agent-row" style={{ borderLeftColor: c?.avatar.body }}>
         <div className="agent-top">
-          <span className="avatar-dot" style={{ background: c?.avatar.body }}>{c?.avatar.glyph}</span>
+          <span className="avatar-dot" style={{ background: c?.avatar.body }} title={c?.name}>{c?.avatar.badge ?? c?.avatar.glyph}</span>
           <div className="agent-main">
-            <strong>{c?.name ?? s.harness}</strong>
+            <strong>
+              <span className="focus">{s.focus}</span> <span className="muted small">· {c?.name ?? s.harness}{s.desk >= 4 ? " · sem mesa (+N)" : ""}</span>
+            </strong>
             <span className="muted">{s.task}</span>
           </div>
           <Badge tone={st.tone}>{st.text}</Badge>
@@ -94,6 +99,7 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
               ))}
             </select>
           )}
+          <button className="btn small ghost" onClick={() => run(() => api.stop(s.id), "Sessão encerrada")}>Encerrar</button>
         </div>
         {openLog === s.id && <pre className="log">{s.log.join("\n")}</pre>}
       </li>
@@ -115,7 +121,7 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
           <button className="btn small" onClick={() => setNight((n) => !n)}>{night ? "☀️ Dia" : "🌙 Noite"}</button>
         </div>
         <OfficeCanvas projects={projects} connectors={connectors} night={night} selected={sel} onSelect={setSelected} />
-        <p className="hint">Clique numa sala para ver quem está trabalhando nela.</p>
+        <p className="hint">Cada personagem numa mesa é uma sessão: a placa mostra o foco e a cor do uniforme + selo mostram o harness. Clique numa sala para ver todas.</p>
       </div>
 
       <aside className="card inspector">
@@ -123,21 +129,43 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
           <>
             <header className="card-head">
               <h2>🏠 {project.name}</h2>
-              <Badge tone="blue">{active(project).length} agentes ativos</Badge>
+              <Badge tone="blue">{active(project).length} sessões ativas</Badge>
             </header>
             <div className="card-body">
-              <p className="muted small">{project.description}</p>
+              <form
+                className="spawn"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(
+                    () => api.delegate({ projectId: project.id, prompt: spawn.focus + " — sessão iniciada pelo inspetor", harness: spawn.harness, focus: spawn.focus }),
+                    "Nova sessão " + spawn.harness + " [" + spawn.focus + "]",
+                  );
+                }}
+              >
+                <input list="focus-presets" value={spawn.focus} onChange={(e) => setSpawn({ ...spawn, focus: e.target.value })} aria-label="Foco da sessão" placeholder="Foco" required maxLength={14} />
+                <datalist id="focus-presets">
+                  {FOCUS_PRESETS.map((f) => (
+                    <option key={f} value={f} />
+                  ))}
+                </datalist>
+                <select value={spawn.harness} onChange={(e) => setSpawn({ ...spawn, harness: e.target.value })} aria-label="Harness">
+                  {connectors.filter((c) => c.enabled).map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+                <button className="btn" type="submit">+ Sessão</button>
+              </form>
               <div className="quick-actions">
                 <button
                   className="btn nitro"
                   onClick={() =>
-                    run(() => api.delegate({ projectId: project.id, prompt: "Rodar teste no emulador mobile", capabilities: ["mobile_emulator"] }), "Delegado ao Nitro ⚡ (mobile_emulator)")
+                    run(() => api.delegate({ projectId: project.id, prompt: "Rodar teste no emulador mobile", capabilities: ["mobile_emulator"], focus: "Emulador" }), "Delegado ao Nitro ⚡ (mobile_emulator)")
                   }
                 >
                   ⚡ Delegar p/ Nitro (mobile_emulator)
                 </button>
               </div>
-              <ul className="agent-list">{active(project).length ? active(project).map((s) => sessionRow(s)) : <li className="empty">Nenhum agente nesta sala.</li>}</ul>
+              <ul className="agent-list">{active(project).length ? active(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
             </div>
           </>
         )}
@@ -148,7 +176,7 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
               <Badge tone="blue">{allActive.length} sessões ativas</Badge>
             </header>
             <div className="card-body">
-              {sel === "copa" && <p className="muted small">Agentes sem tarefa descansam aqui até o Mordomo chamar.</p>}
+              {sel === "copa" && <p className="muted small">Harnesses sem sessão descansam aqui até o Mordomo chamar.</p>}
               {sel === "biblioteca" && <p className="muted small">Segundo cérebro: notas, aprendizados e skills (veja a aba Agentes & Skills).</p>}
               <ul className="agent-list">{allActive.map((s) => sessionRow(s))}</ul>
             </div>
@@ -168,7 +196,7 @@ export function Escritorio({ projects, connectors, refresh, notify }: Props) {
               void sendChat();
             }}
           >
-            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="ex.: testar o checkout no emulador" aria-label="Mensagem para o Mordomo" />
+            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="ex.: criar skill Rodar lint: antes do PR" aria-label="Mensagem para o Mordomo" />
             <button className="btn" type="submit">Enviar</button>
           </form>
         </div>

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ConnectorRegistry, RouteDecision } from "../connectors/registry.js";
-import type { Agent, Gate, Hook, HookEvent, Project, Session } from "../shared/types.js";
+import type { CanonicalHook, HookSyncResult } from "../connectors/hooks.js";
+import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type Skill } from "../shared/types.js";
 import { appendLine, JsonDirStore, NotFoundError, ProjectStore, SkillStore, ValidationError } from "./store.js";
-import { WorktreeCoordinator } from "./worktree.js";
+import { WorktreeCoordinator, type Allocation } from "./worktree.js";
 
 export class GateBlockedError extends Error {
   constructor(public readonly gate: Gate, message: string) {
@@ -21,6 +22,8 @@ export interface DelegateRequest {
   capabilities?: string[];
   harness?: string;
   agentId?: string;
+  /** Short focus label for the nameplate (Back, Front, Incidente, Obs...). */
+  focus?: string;
   /** false = register the session without executing it (demo seeding). */
   run?: boolean;
 }
@@ -35,6 +38,20 @@ export interface DelegateResponse {
 const now = () => new Date().toISOString();
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 8);
 
+const FOCUS_BY_CAP: Record<string, string> = {
+  api_backend: "API",
+  mobile_emulator: "Emulador",
+  internal_integrations: "Integração",
+  code_review: "Review",
+  frontend: "Front",
+  devops: "Deploy",
+  tests: "Testes",
+  docs: "Docs",
+  refactor: "Refactor",
+  code_edit: "Code",
+};
+export const defaultFocus = (caps: string[]) => (caps.length ? FOCUS_BY_CAP[caps[0]!] ?? caps[0]! : "Geral");
+
 /** Infers capabilities from a natural-language request (Chat do Mordomo). */
 export function inferCapabilities(message: string): string[] {
   const m = message.toLowerCase();
@@ -48,6 +65,34 @@ export function inferCapabilities(message: string): string[] {
   if (/teste|test/.test(m) && !caps.length) caps.push("tests");
   if (!caps.length) caps.push("code_edit");
   return caps;
+}
+
+export function inferHookEvent(text: string): HookEvent {
+  const t = text.toLowerCase();
+  if (/falha|erro|failure/.test(t)) return "postToolUseFailure";
+  if (/compact/.test(t)) return "preCompact";
+  if (/handoff/.test(t)) return "handoff";
+  if (/posttooluse|afterfileedit|(ap[oó]s|depois).{0,20}(ferramenta|edi)/.test(t)) return "postToolUse";
+  if (/\bstop\b|\bfim\b|final|encerr/.test(t)) return "stop";
+  return "sessionStart";
+}
+
+export function inferGateTrigger(text: string): GateTrigger {
+  const t = text.toLowerCase();
+  if (/merge|deploy|produ/.test(t)) return "merge_deploy";
+  if (/segredo|secret|token|pii|senha|chave/.test(t)) return "secret_pii";
+  if (/paralel|worktree/.test(t)) return "parallel_writers";
+  if (/skill/.test(t)) return "skill_promotion";
+  return "custom";
+}
+
+export interface CreateHookInput {
+  name: string;
+  event?: HookEvent;
+  action?: string;
+  command?: string;
+  harnesses?: "all" | string[];
+  description?: string;
 }
 
 /**
@@ -84,6 +129,8 @@ export class OfficeBus {
       name: r.name ?? r.id,
       event: r.event ?? "sessionStart",
       action: r.action ?? "",
+      ...(r.command ? { command: r.command } : {}),
+      harnesses: Array.isArray(r.harnesses) && r.harnesses.length ? r.harnesses.filter((x): x is string => typeof x === "string") : "all",
       description: r.description ?? "",
       enabled: r.enabled ?? true,
     }));
@@ -109,9 +156,20 @@ export class OfficeBus {
     return (await this.gates.list()).filter((g) => g.enabled && g.trigger === trigger);
   }
 
-  private async fireHooks(event: HookEvent): Promise<string[]> {
-    const hooks = (await this.hooks.list()).filter((h) => h.enabled && h.event === event);
-    return hooks.map((h) => "🪝 " + event + ": " + h.name + " → " + h.action);
+  /** Canonical hooks targeting a harness (enabled only). */
+  async hooksFor(harness: string): Promise<CanonicalHook[]> {
+    return (await this.hooks.list()).filter((h) => h.enabled && (h.harnesses === "all" || h.harnesses.includes(harness)));
+  }
+
+  /** Log lines describing how hooks of an event run for a harness (native vs wrapper). */
+  private async fireHooks(event: HookEvent, harness: string): Promise<string[]> {
+    const connector = this.registry.get(harness);
+    return (await this.hooksFor(harness))
+      .filter((h) => h.event === event)
+      .map((h) => {
+        const native = connector?.hookMode(event) === "native";
+        return "🪝 " + event + ": " + h.name + (native ? " (nativo em " + connector!.hookFile + ")" : " (wrapper Butler)");
+      });
   }
 
   /** Checks the secret/PII gate for any free text. */
@@ -151,25 +209,21 @@ export class OfficeBus {
     const project = await this.projects.get(req.projectId);
     let capabilities = req.capabilities ?? [];
     let preferred = req.harness;
+    if (preferred && !this.registry.get(preferred)) throw new ValidationError("harness desconhecido: " + preferred);
     if (req.agentId) {
       const agent = await this.agents.get(req.agentId);
       if (!capabilities.length) capabilities = agent.capabilities;
       preferred = preferred ?? agent.harness;
     }
-    if (!capabilities.length) capabilities = inferCapabilities(req.prompt);
+    // An explicit harness without capabilities = "spawn a session on that harness".
+    if (!capabilities.length && !preferred) capabilities = inferCapabilities(req.prompt);
 
     const notes = await this.checkSecrets(req.prompt);
     const decision = this.route(capabilities, preferred);
     const connector = decision.connector;
     const taskId = shortId();
-    const alloc = await this.coordinator.allocate({
-      projectId: project.id,
-      repoPath: project.repoPath,
-      harness: connector.id,
-      taskId,
-      capabilities,
-      active: project.sessions,
-    });
+    const isolation = await this.coordinator.isolationEnabled();
+    let alloc!: Allocation;
 
     let waiting = false;
     if (MERGE_DEPLOY_RE.test(req.prompt)) {
@@ -179,16 +233,20 @@ export class OfficeBus {
       }
     }
 
-    const hookLines = await this.fireHooks("sessionStart");
+    const focus = (req.focus?.trim() || defaultFocus(capabilities)).slice(0, 14);
+    const hookLines = await this.fireHooks("sessionStart", connector.id);
     let session!: Session;
     await this.projects.mutate(project.id, (p) => {
       const used = new Set(p.sessions.filter((s) => s.status === "running" || s.status === "waiting").map((s) => s.desk));
       let desk = 0;
       while (used.has(desk)) desk++;
+      // planned against the fresh, locked state: concurrent writers never share a checkout
+      alloc = this.coordinator.plan({ projectId: p.id, repoPath: p.repoPath, harness: connector.id, taskId, capabilities, active: p.sessions, isolation });
       session = {
         id: taskId,
         projectId: p.id,
         harness: connector.id,
+        focus,
         agentId: req.agentId,
         task: req.prompt.trim(),
         capabilities,
@@ -200,7 +258,7 @@ export class OfficeBus {
         startedAt: now(),
         routeReason: decision.reason,
         log: [
-          "📨 Mordomo → " + connector.name + " (" + decision.reason + ")",
+          "📨 Mordomo → " + connector.name + " [" + focus + "] (" + decision.reason + ")",
           ...(alloc.isolated ? ["🌿 worktree isolado: " + alloc.branch] : []),
           ...notes,
           ...hookLines,
@@ -208,6 +266,7 @@ export class OfficeBus {
       };
       return { status: "active", sessions: [...p.sessions, session] };
     });
+    await this.coordinator.materialize(alloc, project.repoPath);
     await appendLine(this.sessionLog(taskId), session.log.join("\n"));
 
     const done = waiting || req.run === false ? Promise.resolve(session) : this.run(session);
@@ -225,17 +284,17 @@ export class OfficeBus {
       capabilities: session.capabilities,
       cwd: session.worktree.startsWith("(") ? undefined : session.worktree,
       branch: session.branch,
+      wrapperHooks: await this.hooksFor(connector.id),
     });
     if (result.mode === "simulated" && this.opts.simulatedDelayMs) {
       await new Promise((r) => setTimeout(r, this.opts.simulatedDelayMs));
     }
-    const hookLines = await this.fireHooks(result.ok ? "stop" : "postToolUseFailure");
+    const hookLines = await this.fireHooks(result.ok ? "stop" : "postToolUseFailure", connector.id);
     const lines = [...result.log, ...hookLines];
     await appendLine(this.sessionLog(session.id), lines.join("\n"));
-    return this.patchSession(session.projectId, session.id, (s) => ({
-      status: result.ok ? "done" : "error",
-      log: [...s.log, ...lines],
-    }));
+    return this.patchSession(session.projectId, session.id, (s) =>
+      s.status === "running" ? { status: result.ok ? "done" : "error", log: [...s.log, ...lines] } : { log: [...s.log, ...lines] },
+    );
   }
 
   /** Human approval for a session held by a gate. */
@@ -244,6 +303,13 @@ export class OfficeBus {
     if (session.status !== "waiting") throw new ValidationError("Sessão não está aguardando aprovação");
     const s = await this.patchSession(project.id, sessionId, (cur) => ({ status: "running", log: [...cur.log, "✅ aprovado por humano"] }));
     return { session: s, done: this.run(s) };
+  }
+
+  /** Ends a session manually (frees its desk). */
+  async stop(sessionId: string): Promise<Session> {
+    const { project, session } = await this.findSession(sessionId);
+    if (session.status !== "running" && session.status !== "waiting") throw new ValidationError("Sessão já encerrada");
+    return this.patchSession(project.id, sessionId, (cur) => ({ status: "done", log: [...cur.log, "⏹ encerrada manualmente"] }));
   }
 
   /** Hands a session over to another harness, keeping its branch/worktree. */
@@ -255,7 +321,7 @@ export class OfficeBus {
       const owner = this.registry.exclusiveOwner(cap);
       if (owner && owner.id !== target.id) throw new ValidationError(cap + " é exclusivo de " + owner.id);
     }
-    const hookLines = await this.fireHooks("handoff");
+    const hookLines = await this.fireHooks("handoff", target.id);
     const id = shortId();
     let next!: Session;
     await this.projects.mutate(project.id, (p) => {
@@ -277,24 +343,135 @@ export class OfficeBus {
     return { session: next, route: { harness: target.id, reason: "handoff" }, done: this.run(next) };
   }
 
-  /** Chat do Mordomo: tiny command language on top of delegate(). */
-  async chat(input: { projectId: string; message: string }): Promise<{ reply: string; session?: Session }> {
+  /* ------------------------- Butler as creator ------------------------- */
+
+  private validateHarnesses(h: unknown): "all" | string[] {
+    if (h === undefined || h === null || h === "all") return "all";
+    if (!Array.isArray(h) || !h.length) throw new ValidationError("harnesses deve ser \"all\" ou lista de harnesses");
+    for (const id of h) if (typeof id !== "string" || !this.registry.get(id)) throw new ValidationError("harness desconhecido: " + String(id));
+    return h as string[];
+  }
+
+  async createAgent(input: { name: string; role?: string; harness?: string; capabilities?: string[]; description?: string }): Promise<Agent> {
+    if (!input.name?.trim()) throw new ValidationError("name é obrigatório");
+    const capabilities = input.capabilities?.length ? input.capabilities : inferCapabilities((input.role ?? "") + " " + input.name);
+    const harness = input.harness ?? this.registry.route(capabilities).connector.id;
+    if (!this.registry.get(harness)) throw new ValidationError("harness desconhecido: " + harness);
+    await this.checkSecrets(JSON.stringify(input));
+    return this.agents.create({ name: input.name.trim(), role: input.role ?? "", harness, capabilities, description: input.description ?? "", enabled: true });
+  }
+
+  /** Skills created by the Butler are ALWAYS drafts (human review gate). */
+  async createSkill(input: { name: string; description?: string; body?: string; source?: string }): Promise<Skill> {
+    await this.checkSecrets((input.body ?? "") + " " + (input.description ?? "") + " " + input.name);
+    return this.skills.create({ ...input, source: input.source ?? "mordomo" });
+  }
+
+  async createHook(input: CreateHookInput): Promise<Hook> {
+    if (!input.name?.trim()) throw new ValidationError("name é obrigatório");
+    const event = input.event ?? "sessionStart";
+    if (!HOOK_EVENTS.includes(event)) throw new ValidationError("evento inválido: " + event);
+    const harnesses = this.validateHarnesses(input.harnesses);
+    await this.checkSecrets((input.action ?? "") + " " + (input.command ?? ""));
+    return this.hooks.create({
+      name: input.name.trim(),
+      event,
+      action: input.action ?? input.name.trim(),
+      ...(input.command ? { command: input.command } : {}),
+      harnesses,
+      description: input.description ?? "",
+      enabled: true,
+    });
+  }
+
+  async createGate(input: { name: string; mode?: "block" | "warn"; trigger?: GateTrigger; description?: string }): Promise<Gate> {
+    if (!input.name?.trim()) throw new ValidationError("name é obrigatório");
+    const mode = input.mode ?? "block";
+    if (mode !== "block" && mode !== "warn") throw new ValidationError("mode deve ser block ou warn");
+    return this.gates.create({ name: input.name.trim(), mode, trigger: input.trigger ?? inferGateTrigger(input.name + " " + (input.description ?? "")), description: input.description ?? "", enabled: true });
+  }
+
+  private mentionedHarnesses(text: string): string[] {
+    const t = text.toLowerCase();
+    return this.registry
+      .list()
+      .map((c) => ({ id: c.id, at: t.search(new RegExp("\\b(" + c.id + "|" + c.name.toLowerCase().replace(/[^a-z0-9 ]/g, "") + ")\\b")) }))
+      .filter((x) => x.at >= 0)
+      .sort((a, b) => a.at - b.at)
+      .map((x) => x.id);
+  }
+
+  /** "criar skill|hook|gate|agente ..." commands from the Butler Chat. */
+  async handleCreateCommand(message: string): Promise<{ reply: string; created: { kind: string; item: unknown } } | null> {
+    const m = /^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo|nova)\s+(skill|hook|gate|agente|agent)\s+(.+)$/is.exec(message);
+    if (!m) return null;
+    const kind = m[1]!.toLowerCase();
+    const rest = m[2]!.trim();
+    const idx = rest.indexOf(":");
+    const head = (idx >= 0 ? rest.slice(0, idx) : rest).trim();
+    const tail = idx >= 0 ? rest.slice(idx + 1).trim() : "";
+    const clean = (s: string) => s.replace(/\s+(para|pro|pra|no|na|em|ao|quando|com|usando|via|que)\s.*$/i, "").replace(/["']/g, "").trim();
+    if (kind === "skill") {
+      const s = await this.createSkill({ name: clean(head) || head, description: tail, body: tail ? "- " + tail + "\n" : "" });
+      return { reply: "📜 Criei a skill '" + s.name + "' como rascunho — revise em Agentes & Skills.", created: { kind: "skill", item: s } };
+    }
+    if (kind === "hook") {
+      const ids = this.mentionedHarnesses(head);
+      const h = await this.createHook({ name: clean(head) || head, event: inferHookEvent(head), action: tail || clean(head), harnesses: ids.length ? ids : "all" });
+      const target = h.harnesses === "all" ? "todos os harnesses" : h.harnesses.join(", ");
+      return { reply: "🪝 Criei o hook '" + h.name + "' (" + h.event + ") para " + target + ". Use 'Sincronizar hooks' para exportar.", created: { kind: "hook", item: h } };
+    }
+    if (kind === "gate") {
+      const mode = /avis|warn/i.test(head) ? "warn" : "block";
+      const name = clean(head.replace(/\((avisa|bloqueia)\)|\b(que )?(avisa|bloqueia)\b/gi, "")) || head;
+      const g = await this.createGate({ name, mode, trigger: inferGateTrigger(rest), description: tail });
+      return { reply: "🚧 Criei o gate '" + g.name + "' (" + (g.mode === "block" ? "Bloqueia" : "Avisa") + ", gatilho " + g.trigger + ").", created: { kind: "gate", item: g } };
+    }
+    const ids = this.mentionedHarnesses(head);
+    const a = await this.createAgent({ name: clean(head) || head, role: tail, harness: ids[0], capabilities: inferCapabilities(tail || head) });
+    return { reply: "🤖 Criei o agente '" + a.name + "' no " + a.harness + " (" + a.capabilities.join(", ") + ").", created: { kind: "agent", item: a } };
+  }
+
+  /** Chat do Mordomo: tiny command language on top of delegate() + creator. */
+  async chat(input: { projectId: string; message: string }): Promise<{ reply: string; session?: Session; created?: { kind: string; item: unknown } }> {
     const msg = input.message?.trim() ?? "";
     if (!msg) throw new ValidationError("mensagem vazia");
+    const created = await this.handleCreateCommand(msg);
+    if (created) return created;
     const project = await this.projects.get(input.projectId);
     if (/^(status|quem est[aá]|resumo)/i.test(msg)) {
       const active = project.sessions.filter((s) => s.status === "running" || s.status === "waiting");
       return {
         reply: active.length
-          ? project.name + ": " + active.map((s) => s.harness + " (" + s.status + ", " + s.branch + ")").join(" · ")
+          ? project.name + ": " + active.map((s) => s.harness + "/" + s.focus + " (" + s.status + ", " + s.branch + ")").join(" · ")
           : project.name + ": nenhum agente ativo.",
       };
     }
     const res = await this.delegate({ projectId: project.id, prompt: msg });
     return {
-      reply: "Encaminhei para " + res.route.harness + " — " + res.route.reason + (res.session.isolated ? " · worktree " + res.session.branch : ""),
+      reply: "Encaminhei para " + res.route.harness + " [" + res.session.focus + "] — " + res.route.reason + (res.session.isolated ? " · worktree " + res.session.branch : ""),
       session: res.session,
     };
+  }
+
+  /* ------------------------- Hooks sync ------------------------- */
+
+  defaultHooksExportDir(): string {
+    return path.join(this.brainDir, ".butler-office", "hooks-export");
+  }
+
+  /** Translates canonical hooks into each harness' native config (or wrapper manifest). */
+  async syncHooks(input: { dir?: string; harnesses?: string[]; dryRun?: boolean } = {}): Promise<{ dir: string; results: HookSyncResult[] }> {
+    const dir = path.resolve(input.dir?.trim() || this.defaultHooksExportDir());
+    const ids = input.harnesses?.length ? input.harnesses : this.registry.list().map((c) => c.id);
+    const hooks = await this.hooks.list();
+    const results: HookSyncResult[] = [];
+    for (const id of ids) {
+      const c = this.registry.get(id);
+      if (!c) throw new ValidationError("harness desconhecido: " + id);
+      results.push(await c.syncHooks(dir, hooks, { dryRun: input.dryRun }));
+    }
+    return { dir, results };
   }
 
   /** Append-only learning log (passes through the secret gate). */

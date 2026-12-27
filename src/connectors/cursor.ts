@@ -1,4 +1,5 @@
 import { CliHarnessConnector } from "./base.js";
+import { cursorHookTranslator } from "./hooks.js";
 
 export const createCursorConnector = (simulate?: boolean) =>
   new CliHarnessConnector({
@@ -6,7 +7,8 @@ export const createCursorConnector = (simulate?: boolean) =>
     name: "Cursor",
     cliCommand: "cursor-agent",
     capabilities: ["code_edit", "frontend", "refactor", "docs"],
-    avatar: { body: "#22262e", hair: "#f2f2f2", accent: "#7aa2f7", glyph: "⬛" },
+    hookTranslator: cursorHookTranslator, // .cursor/hooks.json
+    avatar: { body: "#22262e", hair: "#f2f2f2", accent: "#7aa2f7", glyph: "⬛", badge: "CR" },
     buildArgs: (t) => ["-p", t.prompt],
     simulate,
   });

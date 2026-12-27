@@ -6,7 +6,8 @@ export const createCopilotConnector = (simulate?: boolean) =>
     name: "Copilot",
     cliCommand: "copilot",
     capabilities: ["code_edit", "devops", "tests", "docs"],
-    avatar: { body: "#8957e5", hair: "#3a3a3a", accent: "#c9b6ff", glyph: "🟣" },
+    // No native lifecycle hooks exported yet: butler-wrapper.
+    avatar: { body: "#8957e5", hair: "#3a3a3a", accent: "#c9b6ff", glyph: "🟣", badge: "CP" },
     buildArgs: (t) => ["-p", t.prompt],
     simulate,
   });

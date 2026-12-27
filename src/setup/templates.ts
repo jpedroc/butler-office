@@ -90,10 +90,10 @@ export const STARTER_AGENTS: Agent[] = [
 ];
 
 export const STARTER_HOOKS: Hook[] = [
-  { id: "session-start", name: "Carregar contexto", event: "sessionStart", action: "Ler 00-Indice/README.md, 06-Setup/CONTRATO.md e a nota do projeto", enabled: true },
-  { id: "post-tool-use-failure", name: "Falha vira aprendizado", event: "postToolUseFailure", action: "Registrar em 04-Reflexoes/APRENDIZADOS.md", enabled: true },
-  { id: "pre-compact", name: "Salvar estado antes de compactar", event: "preCompact", action: "Gravar resumo da sessão no log do agente", enabled: true },
-  { id: "stop-stale-note", name: "Nota do projeto desatualizada?", event: "stop", action: "Avisar se a nota do projeto não foi atualizada nesta sessão", enabled: true },
+  { id: "session-start", name: "Carregar contexto", event: "sessionStart", action: "Ler 00-Indice/README.md, 06-Setup/CONTRATO.md e a nota do projeto", harnesses: "all", enabled: true },
+  { id: "post-tool-use-failure", name: "Falha vira aprendizado", event: "postToolUseFailure", action: "Registrar em 04-Reflexoes/APRENDIZADOS.md", harnesses: "all", enabled: true },
+  { id: "pre-compact", name: "Salvar estado antes de compactar", event: "preCompact", action: "Gravar resumo da sessão no log do agente", harnesses: ["claude", "cursor"], enabled: true },
+  { id: "stop-stale-note", name: "Nota do projeto desatualizada?", event: "stop", action: "Avisar se a nota do projeto não foi atualizada nesta sessão", harnesses: "all", enabled: true },
 ];
 
 export const STARTER_GATES: Gate[] = [

@@ -42,3 +42,20 @@ export function drawTag(ctx: CanvasRenderingContext2D, text: string, cx: number,
   ctx.fillRect(x, y + 1, w, 7);
   drawText(ctx, text, x + 2, y + 2, fg);
 }
+
+/** Nameplate: [harness badge in uniform colour] + focus label. */
+export function drawNameplate(ctx: CanvasRenderingContext2D, label: string, badge: string, badgeColor: string, cx: number, y: number): void {
+  const bw = textWidth(badge) + 4;
+  const lw = textWidth(label) + 4;
+  const w = bw + lw;
+  const x = Math.round(cx - w / 2);
+  ctx.fillStyle = "rgba(20,16,30,0.86)";
+  ctx.fillRect(x + 1, y, w - 2, 9);
+  ctx.fillRect(x, y + 1, w, 7);
+  ctx.fillStyle = badgeColor;
+  ctx.fillRect(x + 1, y + 1, bw - 1, 7);
+  const n = parseInt(badgeColor.slice(1), 16);
+  const lum = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
+  drawText(ctx, badge, x + 3, y + 2, lum > 150 ? "#1b1b1b" : "#ffffff");
+  drawText(ctx, label, x + bw + 2, y + 2, "#fff6d5");
+}

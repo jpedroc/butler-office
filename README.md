@@ -2,7 +2,9 @@
 
 Um escritório **local-first** para orquestrar vários agentes de código (Codex, Cursor, Claude Code, Nitro, Copilot…) num só lugar, com:
 
-- **Conectores de harness plugáveis** — cada harness é um arquivo; capacidades exclusivas são roteadas sozinhas (ex.: `mobile_emulator` → **Nitro**).
+- **Conectores de harness plugáveis** — cada harness é um arquivo; capacidades exclusivas são roteadas sozinhas (ex.: `mobile_emulator` → **Nitro**) e cada conector traduz os hooks canônicos para o formato nativo.
+- **Várias sessões do mesmo harness por projeto** — cada personagem é uma sessão com foco próprio (`Back`, `Incidente`, `Front`, `Obs`…).
+- **Setup Inteligente** — detecta runners, varre seus repositórios e pré-preenche o segundo cérebro sem sobrescrever nada.
 - **Office Bus MCP** (`POST /mcp`, JSON-RPC 2.0) — delegação, handoff, estado de projeto com lock otimista, propostas de skill e aprendizados.
 - **Multi-agentes no mesmo projeto** — leitores compartilham o checkout; 2+ escritores ganham `git worktree` + branch próprios.
 - **Segundo cérebro em Markdown** — compatível com `00-Indice`, `02-Projetos`, `04-Reflexoes`, `06-Setup`; setup **não destrutivo**.
@@ -43,6 +45,7 @@ O `init-brain` abre cada arquivo com a flag exclusiva `wx`: se já existe, é **
 | `BRAIN_DIR` | `./demo-brain` | Pasta do segundo cérebro |
 | `PORT` / `HOST` | `4747` / `127.0.0.1` | Endereço do servidor |
 | `BUTLER_SIMULATE` | `0` | `1` força simulação de todos os harnesses |
+| `BUTLER_SIM_DELAY_MS` | `45000` | Quanto tempo uma sessão simulada fica "trabalhando" |
 
 ## O que o setup cria (só se faltar)
 
@@ -59,6 +62,50 @@ O `init-brain` abre cada arquivo com a flag exclusiva `wx`: se já existe, é **
 ```
 
 O estado em tempo de execução fica em `<brain>/.butler-office/` (`state.json` + logs de sessão por agente).
+
+## Sessões, não singletons
+
+Cada personagem sentado numa mesa é uma **sessão** (não um harness): a placa mostra o **foco** (`Back`, `Incidente`, `Front`, `Obs`, `API`…) e a **cor do uniforme + selo** (`NI`, `CX`, `CL`…) mostram qual harness está rodando. O mesmo harness pode ter várias sessões na mesma sala — a demo mostra **4 sessões Nitro em paralelo** no *Site Institucional*, cada uma com seu branch/worktree, status e log. Mais de 4 sessões numa sala viram um selo `+N` e todas aparecem no inspetor, que também cria uma nova sessão (foco + harness) com 1 clique.
+
+## Mordomo criador
+
+Pelo **Chat do Mordomo** ou pelo MCP (`create_agent`, `create_skill`, `create_hook`, `create_gate`):
+
+```
+criar skill Checar acessibilidade: rodar axe nas páginas      → skill em RASCUNHO (gate de revisão)
+criar hook Rodar lint no stop para claude e cursor: npm run lint
+criar gate Migrations que avisa: revisar migrations de banco
+criar agente Sentinela com claude: revisar PRs
+```
+
+## Hooks canônicos → nativos por harness
+
+Cada hook tem `harnesses: "all"` ou uma lista (`["claude","cursor"]`, `["nitro"]`). Cada conector traduz:
+
+| Harness | Destino | Eventos nativos |
+| --- | --- | --- |
+| claude | `.claude/settings.json` | SessionStart, PostToolUse, PostToolUseFailure, PreCompact, Stop |
+| cursor | `.cursor/hooks.json` | sessionStart, afterFileEdit (postToolUse), stop |
+| codex, nitro, copilot | `.butler-office/hooks/<harness>.wrapper.json` | **wrapper Butler**: executados pelo Butler Office antes/depois da CLI |
+
+Eventos sem equivalente nativo também caem no wrapper. A sincronização mescla com o que já existe: seus hooks são preservados e as entradas do Butler são marcadas e substituídas, sem duplicar.
+
+```bash
+npm run sync-hooks -- --dir ~/projetos/meu-app            # ou botão "Sincronizar hooks" / POST /api/hooks/sync
+npm run sync-hooks -- --dir . --harness claude,cursor --dry-run
+```
+
+## Setup Inteligente
+
+```bash
+npm run setup -- --projects ~/projetos [--brain ~/segundo-cerebro] [--harness claude] [--no-ai]
+```
+
+1. Detecta os runners instalados (codex, cursor-agent, claude, nitro, copilot).
+2. Varre a pasta de projetos: repositórios git, stack (Node/TS/Next, Java, Flutter, Python, Go…), branch atual, últimos 5 commits e mudanças pendentes, além das notas e logs que o segundo cérebro já tem.
+3. Usa o harness escolhido (ou heurística, se nenhuma CLI estiver instalada) para resumir a atividade recente, **pré-preencher só as notas que faltam** em `02-Projetos/<repo>.md` ("Onde parou", commits, stack) e propor **skills em rascunho** e **agentes recomendados (desligados)** para revisão humana.
+
+Também na interface (aba Projetos & Conectores → *Setup Inteligente*) e via `POST /api/setup/discover` / `POST /api/setup/bootstrap`.
 
 ## Arquitetura
 
@@ -83,7 +130,7 @@ curl -s http://127.0.0.1:4747/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delegate_task","arguments":{"projectId":"app-delivery-demo","prompt":"smoke test no emulador","capabilities":["mobile_emulator"]}}}'
 ```
 
-Ferramentas: `list_projects`, `get_project`, `update_project_status` (com `expectedVersion`), `delegate_task`, `handoff`, `list_connectors`, `list_agents`, `list_skills`, `propose_skill`, `log_learning`.
+Ferramentas: `list_projects`, `get_project`, `update_project_status` (com `expectedVersion`), `delegate_task`, `handoff`, `list_connectors`, `list_agents`, `list_skills`, `propose_skill`, `create_agent`, `create_skill`, `create_hook`, `create_gate`, `sync_hooks`, `log_learning`.
 
 ## Plugando um novo harness
 
@@ -115,6 +162,8 @@ Registre em `BUILTIN_CONNECTORS` (`src/connectors/index.ts`) ou em runtime com `
 | `npm start` | Sobe o build em `127.0.0.1:4747` |
 | `npm test` | Vitest (registry, Office Bus/MCP, init-brain, CRUD) |
 | `npm run init-brain -- --dir <pasta>` | Setup não destrutivo do segundo cérebro |
+| `npm run setup -- --projects <pasta>` | Setup Inteligente (runners, repos, notas, skills em rascunho) |
+| `npm run sync-hooks -- --dir <pasta>` | Traduz hooks canônicos por harness |
 | `npm run screenshots` | Prints com Chromium real (`CHROME_PATH`, `OUT_DIR`), falha se houver erro de console/rede |
 
 ## Telas

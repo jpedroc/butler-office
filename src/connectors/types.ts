@@ -5,6 +5,9 @@
  * (Codex, Cursor, Claude Code, Nitro, Copilot...). Butler Office never hardcodes
  * one: everything goes through this interface and the ConnectorRegistry.
  */
+import type { CanonicalHook, HookExport, HookMode, HookSyncResult } from "./hooks.js";
+
+export type { CanonicalHook, HookExport, HookMode, HookSyncResult } from "./hooks.js";
 
 export type Capability =
   | "code_edit"
@@ -21,7 +24,7 @@ export type Capability =
 
 /** Pixel-art avatar description used by the web UI. */
 export interface AvatarSpec {
-  /** Main shirt colour. */
+  /** Main shirt colour (the "uniform" that identifies the harness). */
   body: string;
   /** Hair colour. */
   hair: string;
@@ -29,6 +32,8 @@ export interface AvatarSpec {
   accent: string;
   /** Small emoji/glyph shown in lists. */
   glyph: string;
+  /** 1-2 letter badge drawn on nameplates (e.g. "NI"). */
+  badge?: string;
 }
 
 export interface HealthStatus {
@@ -46,6 +51,8 @@ export interface TaskRequest {
   /** Working directory (project checkout or isolated worktree). */
   cwd?: string;
   branch?: string;
+  /** Hooks this harness cannot run natively; the connector runs them around the CLI. */
+  wrapperHooks?: CanonicalHook[];
 }
 
 export interface TaskResult {
@@ -69,6 +76,14 @@ export interface HarnessConnector {
   readonly avatar: AvatarSpec;
   checkHealth(): Promise<HealthStatus>;
   runTask(task: TaskRequest): Promise<TaskResult>;
+  /** Native file for hooks (e.g. ".claude/settings.json"), if any. */
+  readonly hookFile?: string;
+  /** How a canonical event runs on this harness. */
+  hookMode(event: CanonicalHook["event"]): HookMode;
+  /** Translates canonical hooks into this harness' native config (no I/O). */
+  exportHooks(hooks: CanonicalHook[]): HookExport;
+  /** Writes native hook config + wrapper manifest into a project/brain dir. */
+  syncHooks(targetDir: string, hooks: CanonicalHook[], opts?: { dryRun?: boolean }): Promise<HookSyncResult>;
 }
 
 /** Serializable view of a connector for the API / UI. */
@@ -80,5 +95,7 @@ export interface ConnectorInfo {
   exclusiveCapabilities: Capability[];
   avatar: AvatarSpec;
   enabled: boolean;
+  hookFile?: string;
+  nativeHookEvents: string[];
   health?: HealthStatus;
 }

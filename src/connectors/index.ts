@@ -7,6 +7,7 @@ import { createCopilotConnector } from "./copilot.js";
 
 export * from "./types.js";
 export * from "./registry.js";
+export * from "./hooks.js";
 export { CliHarnessConnector, commandExists } from "./base.js";
 
 export const BUILTIN_CONNECTORS = {
