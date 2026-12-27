@@ -1,0 +1,132 @@
+import { useState } from "react";
+import type { Project } from "../../shared/types";
+import { api, type ConnectorView } from "../api";
+import { Badge, Card, STATUS_LABEL, Toggle } from "../ui";
+
+interface Props {
+  projects: Project[];
+  connectors: ConnectorView[];
+  refresh: () => void;
+  notify: (msg: string, error?: boolean) => void;
+}
+
+export function Projetos({ projects, connectors, refresh, notify }: Props) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [repoPath, setRepoPath] = useState("");
+  const sessions = projects.flatMap((p) => p.sessions.filter((s) => s.status === "running" || s.status === "waiting").map((s) => ({ ...s, project: p.name })));
+
+  const add = async () => {
+    try {
+      await api.createProject({ name, description, repoPath: repoPath || undefined });
+      setName("");
+      setDescription("");
+      setRepoPath("");
+      notify("Projeto criado");
+      refresh();
+    } catch (e) {
+      notify((e as Error).message, true);
+    }
+  };
+
+  return (
+    <div className="grid-2">
+      <div className="stack">
+        <Card title="Projetos" icon="📁">
+          <ul className="list">
+            {projects.map((p) => {
+              const n = p.sessions.filter((s) => s.status === "running" || s.status === "waiting").length;
+              return (
+                <li key={p.id} className="list-row">
+                  <div>
+                    <strong>{p.name}</strong>
+                    <div className="muted small">{p.description || "—"}</div>
+                    <div className="muted small">{p.repoPath ? "repo: " + p.repoPath : "sem repo local (worktrees simulados)"}</div>
+                  </div>
+                  <div className="row-right">
+                    <Badge tone={n > 1 ? "purple" : n ? "green" : "neutral"}>{n} agente{n === 1 ? "" : "s"}</Badge>
+                    <span className="muted small">v{p.version}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void add();
+            }}
+          >
+            <input placeholder="Nome do projeto" value={name} onChange={(e) => setName(e.target.value)} required />
+            <input placeholder="Descrição (opcional)" value={description} onChange={(e) => setDescription(e.target.value)} />
+            <input placeholder="Caminho do repo local (opcional)" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
+            <button className="btn" type="submit">+ Adicionar projeto</button>
+          </form>
+        </Card>
+        <Card title="Sessões multi-agente & worktrees" icon="🌿">
+          <table className="table">
+            <thead>
+              <tr><th>Projeto</th><th>Agente</th><th>Branch / worktree</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => {
+                const st = STATUS_LABEL[s.status] ?? { text: s.status, tone: "neutral" as const };
+                return (
+                  <tr key={s.id}>
+                    <td>{s.project}</td>
+                    <td>{s.harness}</td>
+                    <td>
+                      <code>{s.branch}</code>
+                      {s.isolated && <> <Badge tone="purple">isolado</Badge></>}
+                      <div className="muted small mono">{s.worktree}</div>
+                    </td>
+                    <td><Badge tone={st.tone}>{st.text}</Badge></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Card>
+      </div>
+      <Card title="Conectores de harness (plugáveis)" icon="🔌">
+        <ul className="list">
+          {connectors.map((c) => (
+            <li key={c.id} className={"list-row connector" + (c.enabled ? "" : " disabled")}>
+              <span className="avatar-dot big" style={{ background: c.avatar.body }}>{c.avatar.glyph}</span>
+              <div className="grow">
+                <div className="row-title">
+                  <strong>{c.name}</strong>
+                  <Badge tone={c.health.mode === "cli" ? "green" : "yellow"}>{c.health.mode === "cli" ? "CLI instalado" : "simulação"}</Badge>
+                </div>
+                <code className="small">$ {c.cliCommand}</code>
+                <div className="chips">
+                  {c.capabilities.map((cap) => (
+                    <span key={cap} className={"chip" + (c.exclusiveCapabilities.includes(cap) ? " exclusive" : "")}>
+                      {c.exclusiveCapabilities.includes(cap) ? "🔒 " : ""}
+                      {cap}
+                    </span>
+                  ))}
+                </div>
+                {c.exclusiveCapabilities.length > 0 && <div className="muted small">Roteamento exclusivo: {c.exclusiveCapabilities.join(", ")} → {c.id}</div>}
+              </div>
+              <Toggle
+                on={c.enabled}
+                label={"Ativar " + c.name}
+                onChange={async () => {
+                  try {
+                    await api.toggleConnector(c.id);
+                    refresh();
+                  } catch (e) {
+                    notify((e as Error).message, true);
+                  }
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+        <p className="muted small">Para plugar um novo harness, crie um arquivo em <code>src/connectors/</code> e registre no <code>ConnectorRegistry</code> (veja o README).</p>
+      </Card>
+    </div>
+  );
+}

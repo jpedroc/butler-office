@@ -1,0 +1,40 @@
+import type { ConnectorInfo, HealthStatus } from "../connectors/types";
+import type { Agent, Gate, Hook, Project, Session, Skill } from "../shared/types";
+
+export type ConnectorView = ConnectorInfo & { health: HealthStatus };
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return undefined as T;
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error((data as { error?: string }).error ?? "Erro " + res.status);
+  return data;
+}
+
+export const api = {
+  projects: () => req<Project[]>("GET", "/api/projects"),
+  createProject: (b: { name: string; description?: string; repoPath?: string }) => req<Project>("POST", "/api/projects", b),
+  connectors: () => req<ConnectorView[]>("GET", "/api/connectors"),
+  toggleConnector: (id: string) => req<ConnectorInfo>("POST", "/api/connectors/" + id + "/toggle"),
+  delegate: (b: { projectId: string; prompt: string; capabilities?: string[]; harness?: string }) =>
+    req<{ session: Session; route: { harness: string; reason: string } }>("POST", "/api/delegate", b),
+  handoff: (b: { sessionId: string; toHarness: string; note?: string }) => req<{ session: Session }>("POST", "/api/handoff", b),
+  approve: (id: string) => req<Session>("POST", "/api/sessions/" + id + "/approve"),
+  chat: (b: { projectId: string; message: string }) => req<{ reply: string; session?: Session }>("POST", "/api/chat", b),
+  agents: () => req<Agent[]>("GET", "/api/agents"),
+  createAgent: (b: Partial<Agent>) => req<Agent>("POST", "/api/agents", b),
+  toggleAgent: (id: string) => req<Agent>("POST", "/api/agents/" + id + "/toggle"),
+  skills: () => req<Skill[]>("GET", "/api/skills"),
+  createSkill: (b: { name: string; description?: string; body?: string }) => req<Skill>("POST", "/api/skills", b),
+  skillAction: (id: string, action: "approve" | "archive" | "restore") => req<Skill>("POST", "/api/skills/" + id + "/" + action),
+  hooks: () => req<Hook[]>("GET", "/api/hooks"),
+  createHook: (b: Partial<Hook>) => req<Hook>("POST", "/api/hooks", b),
+  toggleHook: (id: string) => req<Hook>("POST", "/api/hooks/" + id + "/toggle"),
+  gates: () => req<Gate[]>("GET", "/api/gates"),
+  createGate: (b: Partial<Gate>) => req<Gate>("POST", "/api/gates", b),
+  toggleGate: (id: string) => req<Gate>("POST", "/api/gates/" + id + "/toggle"),
+};

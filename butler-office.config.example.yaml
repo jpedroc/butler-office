@@ -1,0 +1,13 @@
+# Copie para butler-office.config.yaml (ignorado pelo git).
+# Sem este arquivo, o Butler Office usa ./demo-brain com projetos de exemplo.
+
+# Pasta do seu segundo cérebro. O app só CRIA o que faltar, nunca sobrescreve notas.
+# Windows: brainDir: "D:/Notas/segundo-cerebro"
+# Linux/macOS: brainDir: "~/segundo-cerebro"
+brainDir: "./demo-brain"
+
+host: 127.0.0.1
+port: 4747
+
+# true = simula todos os harnesses (útil para testar roteamento sem CLIs)
+simulate: false

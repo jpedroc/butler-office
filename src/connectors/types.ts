@@ -1,0 +1,84 @@
+/**
+ * Pluggable harness connector contract.
+ *
+ * A "harness" is any coding agent runtime you can drive from the command line
+ * (Codex, Cursor, Claude Code, Nitro, Copilot...). Butler Office never hardcodes
+ * one: everything goes through this interface and the ConnectorRegistry.
+ */
+
+export type Capability =
+  | "code_edit"
+  | "code_review"
+  | "refactor"
+  | "tests"
+  | "api_backend"
+  | "frontend"
+  | "devops"
+  | "docs"
+  | "mobile_emulator"
+  | "internal_integrations"
+  | (string & {});
+
+/** Pixel-art avatar description used by the web UI. */
+export interface AvatarSpec {
+  /** Main shirt colour. */
+  body: string;
+  /** Hair colour. */
+  hair: string;
+  /** Optional accent (badge, tie, bolt...). */
+  accent: string;
+  /** Small emoji/glyph shown in lists. */
+  glyph: string;
+}
+
+export interface HealthStatus {
+  ok: boolean;
+  /** "cli" when the binary was found, "simulated" when we fall back. */
+  mode: "cli" | "simulated";
+  detail: string;
+}
+
+export interface TaskRequest {
+  taskId: string;
+  projectId: string;
+  prompt: string;
+  capabilities: Capability[];
+  /** Working directory (project checkout or isolated worktree). */
+  cwd?: string;
+  branch?: string;
+}
+
+export interface TaskResult {
+  taskId: string;
+  harness: string;
+  mode: "cli" | "simulated";
+  ok: boolean;
+  /** Command line that was (or would have been) executed. */
+  command: string;
+  log: string[];
+}
+
+export interface HarnessConnector {
+  readonly id: string;
+  readonly name: string;
+  /** Binary invoked for real runs, e.g. "codex" or "nitro". */
+  readonly cliCommand: string;
+  readonly capabilities: Capability[];
+  /** Capabilities ONLY this harness may execute; the registry routes them here. */
+  readonly exclusiveCapabilities: Capability[];
+  readonly avatar: AvatarSpec;
+  checkHealth(): Promise<HealthStatus>;
+  runTask(task: TaskRequest): Promise<TaskResult>;
+}
+
+/** Serializable view of a connector for the API / UI. */
+export interface ConnectorInfo {
+  id: string;
+  name: string;
+  cliCommand: string;
+  capabilities: Capability[];
+  exclusiveCapabilities: Capability[];
+  avatar: AvatarSpec;
+  enabled: boolean;
+  health?: HealthStatus;
+}

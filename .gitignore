@@ -1,0 +1,11 @@
+node_modules/
+dist/
+demo-brain/
+.env
+.env.*
+!.env.example
+butler-office.config.yaml
+*.lock/
+*.tmp
+coverage/
+.vite/

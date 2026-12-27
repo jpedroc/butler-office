@@ -1,0 +1,222 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { createDefaultRegistry, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
+import { HOOK_EVENTS, type Agent, type Gate, type Hook, type SkillStatus } from "../shared/types.js";
+import { GateBlockedError, OfficeBus } from "./bus.js";
+import { mcpHandler } from "./mcp.js";
+import { ConflictError, NotFoundError, ValidationError, type JsonDirStore } from "./store.js";
+
+export interface AppOptions {
+  brainDir: string;
+  registry?: ConnectorRegistry;
+  simulate?: boolean;
+  simulatedDelayMs?: number;
+  /** Directory with the built web UI (served statically when present). */
+  webDir?: string;
+}
+
+type Handler = (req: Request, res: Response) => Promise<unknown>;
+const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => {
+  fn(req, res).catch(next);
+};
+
+function crudRoutes<T extends { id: string; enabled: boolean; name: string }>(
+  router: express.Router,
+  base: string,
+  store: JsonDirStore<T>,
+  validate: (body: Partial<T>, partial: boolean) => void,
+) {
+  router.get(base, wrap(async (_req, res) => res.json(await store.list())));
+  router.get(base + "/:id", wrap(async (req, res) => res.json(await store.get(String(req.params.id)))));
+  router.post(
+    base,
+    wrap(async (req, res) => {
+      const body = (req.body ?? {}) as Partial<T>;
+      if (!body.name || typeof body.name !== "string") throw new ValidationError("name é obrigatório");
+      validate(body, false);
+      res.status(201).json(await store.create(body));
+    }),
+  );
+  router.patch(
+    base + "/:id",
+    wrap(async (req, res) => {
+      const body = { ...((req.body ?? {}) as Partial<T>) };
+      delete (body as { id?: string }).id;
+      validate(body, true);
+      res.json(await store.update(String(req.params.id), body));
+    }),
+  );
+  router.post(
+    base + "/:id/toggle",
+    wrap(async (req, res) => {
+      const cur = await store.get(String(req.params.id));
+      res.json(await store.update(cur.id, { enabled: !cur.enabled } as Partial<T>));
+    }),
+  );
+  router.delete(
+    base + "/:id",
+    wrap(async (req, res) => {
+      await store.remove(String(req.params.id));
+      res.status(204).end();
+    }),
+  );
+}
+
+export function createApp(opts: AppOptions) {
+  const registry = opts.registry ?? createDefaultRegistry({ simulate: opts.simulate });
+  const bus = new OfficeBus(opts.brainDir, registry, { simulatedDelayMs: opts.simulatedDelayMs });
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "1mb" }));
+
+  const api = express.Router();
+  api.get("/health", (_req, res) => {
+    res.json({ ok: true, name: "butler-office", brain: path.basename(opts.brainDir) });
+  });
+
+  // Projects & sessions
+  api.get("/projects", wrap(async (_req, res) => res.json(await bus.projects.list())));
+  api.get("/projects/:id", wrap(async (req, res) => res.json(await bus.projects.get(String(req.params.id)))));
+  api.post(
+    "/projects",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { name?: string; description?: string; repoPath?: string };
+      res.status(201).json(await bus.projects.create({ name: b.name ?? "", description: b.description, repoPath: b.repoPath }));
+    }),
+  );
+  api.patch(
+    "/projects/:id/state",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { expectedVersion?: number; status?: string };
+      if (typeof b.expectedVersion !== "number") throw new ValidationError("expectedVersion é obrigatório");
+      res.json(await bus.projects.update(String(req.params.id), b.expectedVersion, () => ({ status: b.status ?? "idle" })));
+    }),
+  );
+  api.get(
+    "/sessions",
+    wrap(async (_req, res) => res.json((await bus.projects.list()).flatMap((p) => p.sessions.map((s) => ({ ...s, projectName: p.name }))))),
+  );
+
+  // Delegation
+  api.post(
+    "/delegate",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { projectId?: string; prompt?: string; capabilities?: string[]; harness?: string; agentId?: string };
+      const r = await bus.delegate({ projectId: b.projectId ?? "", prompt: b.prompt ?? "", capabilities: b.capabilities, harness: b.harness, agentId: b.agentId });
+      r.done.catch(() => undefined);
+      res.status(202).json({ session: r.session, route: r.route });
+    }),
+  );
+  api.post(
+    "/handoff",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { sessionId?: string; toHarness?: string; note?: string };
+      const r = await bus.handoff({ sessionId: b.sessionId ?? "", toHarness: b.toHarness ?? "", note: b.note });
+      r.done.catch(() => undefined);
+      res.status(202).json({ session: r.session, route: r.route });
+    }),
+  );
+  api.post(
+    "/sessions/:id/approve",
+    wrap(async (req, res) => {
+      const r = await bus.approve(String(req.params.id));
+      r.done.catch(() => undefined);
+      res.json(r.session);
+    }),
+  );
+  api.post(
+    "/chat",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { projectId?: string; message?: string };
+      res.json(await bus.chat({ projectId: b.projectId ?? "", message: b.message ?? "" }));
+    }),
+  );
+
+  // Connectors
+  api.get(
+    "/connectors",
+    wrap(async (_req, res) => {
+      const list = await Promise.all(registry.list().map(async (c) => ({ ...registry.info(c.id)!, health: await c.checkHealth() })));
+      res.json(list);
+    }),
+  );
+  api.post(
+    "/connectors/:id/toggle",
+    wrap(async (req, res) => {
+      const id = String(req.params.id);
+      if (!registry.get(id)) throw new NotFoundError("Conector não encontrado: " + id);
+      registry.setEnabled(id, !registry.isEnabled(id));
+      res.json(registry.info(id));
+    }),
+  );
+
+  // Agents, hooks, gates
+  crudRoutes<Agent>(api, "/agents", bus.agents, (b, partial) => {
+    if (b.harness !== undefined && !registry.get(b.harness)) throw new ValidationError("harness desconhecido: " + b.harness);
+    if (b.capabilities !== undefined && !Array.isArray(b.capabilities)) throw new ValidationError("capabilities deve ser lista");
+    if (!partial && !b.harness) throw new ValidationError("harness é obrigatório");
+  });
+  crudRoutes<Hook>(api, "/hooks", bus.hooks, (b, partial) => {
+    if (b.event !== undefined && !HOOK_EVENTS.includes(b.event)) throw new ValidationError("evento inválido: " + b.event);
+    if (!partial && !b.event) throw new ValidationError("event é obrigatório");
+  });
+  crudRoutes<Gate>(api, "/gates", bus.gates, (b) => {
+    if (b.mode !== undefined && b.mode !== "block" && b.mode !== "warn") throw new ValidationError("mode deve ser block ou warn");
+  });
+
+  // Skills
+  api.get(
+    "/skills",
+    wrap(async (req, res) => {
+      const status = req.query.status as SkillStatus | undefined;
+      if (status && !["draft", "active", "archived"].includes(status)) throw new ValidationError("status inválido");
+      res.json(await bus.skills.list(status));
+    }),
+  );
+  api.post(
+    "/skills",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { name?: string; description?: string; body?: string };
+      await bus.checkSecrets((b.body ?? "") + " " + (b.description ?? ""));
+      res.status(201).json(await bus.skills.create({ name: b.name ?? "", description: b.description, body: b.body, source: "manual" }));
+    }),
+  );
+  api.post("/skills/:id/approve", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "active"))));
+  api.post("/skills/:id/archive", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "archived"))));
+  api.post("/skills/:id/restore", wrap(async (req, res) => res.json(await bus.skills.setStatus(String(req.params.id), "draft"))));
+
+  api.post(
+    "/learnings",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { text?: string };
+      if (!b.text?.trim()) throw new ValidationError("text é obrigatório");
+      res.status(201).json({ line: await bus.logLearning(b.text) });
+    }),
+  );
+
+  app.use("/api", api);
+  app.post("/mcp", wrap(async (req, res) => mcpHandler(bus)(req, res)));
+  app.get("/mcp", (_req, res) => {
+    res.status(405).json({ error: "Use POST com JSON-RPC 2.0" });
+  });
+
+  if (opts.webDir && existsSync(opts.webDir)) {
+    app.use(express.static(opts.webDir));
+    app.get(/^\/(?!api|mcp).*/, (_req, res) => res.sendFile(path.join(opts.webDir!, "index.html")));
+  }
+
+  // Errors → HTTP status
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      err instanceof NotFoundError ? 404
+      : err instanceof ConflictError ? 409
+      : err instanceof GateBlockedError ? 422
+      : err instanceof ValidationError || err instanceof RoutingError ? 400
+      : (err as { type?: string }).type === "entity.parse.failed" ? 400
+      : 500;
+    res.status(status).json({ error: err.message, ...(err instanceof GateBlockedError ? { gate: err.gate.id } : {}) });
+  });
+
+  return { app, bus, registry };
+}
