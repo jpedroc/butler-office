@@ -80,3 +80,61 @@ export interface Project {
   sessions: Session[];
   updatedAt: string;
 }
+
+/* ------------------------- Pipes (visual dev pipelines) ------------------------- */
+
+export interface PipeStage {
+  id: string;
+  name: string;
+  /** Preferred connector id, or "auto" (route by capability). */
+  harness?: string;
+  /** Capability routed via the Office Bus (e.g. mobile_emulator → nitro). */
+  capability?: string;
+  /** Human approval gate: the stage pauses in waiting_approval. */
+  requiresApproval: boolean;
+  /** Short summary of what the stage does. */
+  instructions: string;
+}
+
+export interface PipeTemplate {
+  id: string;
+  name: string;
+  description: string;
+  stages: PipeStage[];
+  enabled: boolean;
+}
+
+export type PipeStageStatus = "pending" | "running" | "waiting_approval" | "done" | "rejected";
+export type PipeRunStatus = "running" | "waiting_approval" | "done" | "rejected";
+
+export interface PipeRunStage {
+  id: string;
+  name: string;
+  preferredHarness?: string;
+  capability?: string;
+  requiresApproval: boolean;
+  instructions: string;
+  status: PipeStageStatus;
+  /** Planned harness while pending, actual harness once delegated. */
+  harness?: string;
+  sessionId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  outputSummary?: string;
+  attempts: number;
+}
+
+export interface PipeRun {
+  id: string;
+  pipeId: string;
+  pipeName: string;
+  projectId: string;
+  title: string;
+  status: PipeRunStatus;
+  /** Index of the current stage. */
+  current: number;
+  stages: PipeRunStage[];
+  log: string[];
+  createdAt: string;
+  updatedAt: string;
+}

@@ -1,5 +1,5 @@
 import type { ConnectorInfo, HealthStatus, HookSyncResult } from "../connectors/types";
-import type { Agent, Gate, Hook, Project, Session, Skill } from "../shared/types";
+import type { Agent, Gate, Hook, PipeRun, PipeTemplate, Project, Session, Skill } from "../shared/types";
 
 export type ConnectorView = ConnectorInfo & { health: HealthStatus };
 
@@ -66,6 +66,15 @@ export const api = {
   gates: () => req<Gate[]>("GET", "/api/gates"),
   createGate: (b: Partial<Gate>) => req<Gate>("POST", "/api/gates", b),
   toggleGate: (id: string) => req<Gate>("POST", "/api/gates/" + id + "/toggle"),
+  pipes: () => req<PipeTemplate[]>("GET", "/api/pipes"),
+  createPipe: (b: { name: string; description?: string; stages: { name: string; harness?: string; capability?: string; requiresApproval?: boolean; instructions?: string }[] }) =>
+    req<PipeTemplate>("POST", "/api/pipes", b),
+  deletePipe: (id: string) => req<void>("DELETE", "/api/pipes/" + id),
+  pipeRuns: () => req<PipeRun[]>("GET", "/api/pipe-runs"),
+  startPipe: (b: { pipeId: string; projectId: string; title?: string }) => req<PipeRun>("POST", "/api/pipe-runs", b),
+  advancePipe: (id: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/advance"),
+  approvePipe: (id: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/approve"),
+  rejectPipe: (id: string, reason?: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/reject", { reason }),
   discover: (b: { projectsDir: string; brainDir?: string }) => req<SetupResult>("POST", "/api/setup/discover", b),
   bootstrap: (b: { projectsDir: string; brainDir?: string; harness?: string }) => req<SetupResult>("POST", "/api/setup/bootstrap", b),
 };

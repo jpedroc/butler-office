@@ -4,6 +4,7 @@ import path from "node:path";
 import { CONNECTOR_PRESETS, createDefaultRegistry, registerDeclarativeConnectors, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
 import { HOOK_EVENTS, type Agent, type Gate, type Hook, type SkillStatus } from "../shared/types.js";
 import { ForbiddenError, GateBlockedError, OfficeBus } from "./bus.js";
+import type { CreatePipeInput } from "./pipes.js";
 import { mcpHandler } from "./mcp.js";
 import { discover, discoverAndBootstrap } from "../setup/discover.js";
 import { ConflictError, NotFoundError, ValidationError, type JsonDirStore } from "./store.js";
@@ -17,6 +18,8 @@ export interface AppOptions {
   webDir?: string;
   /** Declarative connectors from butler-office.config.yaml ("connectors:"). */
   configConnectors?: unknown[];
+  /** Pipes: run stages through their harness and auto-advance (default true). */
+  pipeAutoRun?: boolean;
 }
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -71,7 +74,7 @@ export function createApp(opts: AppOptions) {
   // zero-code connectors: config first, then <brain>/06-Setup/connectors/*.json
   const declarative = registerDeclarativeConnectors(registry, { brainDir: opts.brainDir, configDefs: opts.configConnectors, simulate: opts.simulate });
   for (const err of declarative.errors) console.warn("[connectors] ignorado: " + err);
-  const bus = new OfficeBus(opts.brainDir, registry, { simulatedDelayMs: opts.simulatedDelayMs, simulate: opts.simulate });
+  const bus = new OfficeBus(opts.brainDir, registry, { simulatedDelayMs: opts.simulatedDelayMs, simulate: opts.simulate, pipeAutoRun: opts.pipeAutoRun });
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "1mb" }));
@@ -258,6 +261,39 @@ export function createApp(opts: AppOptions) {
       if (!b.text?.trim()) throw new ValidationError("text é obrigatório");
       res.status(201).json({ line: await bus.logLearning(b.text) });
     }),
+  );
+
+  /* ------------------------- Pipes ------------------------- */
+  api.get("/pipes", wrap(async (_req, res) => res.json(await bus.pipes.list())));
+  api.post(
+    "/pipes",
+    wrap(async (req, res) => res.status(201).json(await bus.pipes.create((req.body ?? {}) as CreatePipeInput))),
+  );
+  api.delete(
+    "/pipes/:id",
+    wrap(async (req, res) => {
+      await bus.pipes.remove(String(req.params.id));
+      res.status(204).end();
+    }),
+  );
+  api.get(
+    "/pipe-runs",
+    wrap(async (req, res) => res.json(await bus.pipes.runs({ projectId: typeof req.query.projectId === "string" ? req.query.projectId : undefined }))),
+  );
+  api.get("/pipe-runs/:id", wrap(async (req, res) => res.json(await bus.pipes.getRun(String(req.params.id)))));
+  api.post(
+    "/pipe-runs",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { pipeId?: string; projectId?: string; title?: string };
+      if (!b.pipeId || !b.projectId) throw new ValidationError("pipeId e projectId são obrigatórios");
+      res.status(201).json(await bus.pipes.start({ pipeId: b.pipeId, projectId: b.projectId, title: b.title }));
+    }),
+  );
+  api.post("/pipe-runs/:id/advance", wrap(async (req, res) => res.json(await bus.pipes.advance(String(req.params.id)))));
+  api.post("/pipe-runs/:id/approve", wrap(async (req, res) => res.json(await bus.pipes.approve(String(req.params.id)))));
+  api.post(
+    "/pipe-runs/:id/reject",
+    wrap(async (req, res) => res.json(await bus.pipes.reject(String(req.params.id), ((req.body ?? {}) as { reason?: string }).reason))),
   );
 
   app.use("/api", api);

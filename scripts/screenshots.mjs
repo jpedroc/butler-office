@@ -62,6 +62,26 @@ const shots = [
     await page.getByRole("button", { name: "+ Sessão" }).click();
     await page.waitForTimeout(9000);
   }],
+  ["Pipes", "07-pipes-visuais.png", true, async () => {
+    await page.waitForSelector(".track-step");
+    await page.locator(".run-chip", { hasText: "Checkout mobile v2" }).click();
+    await page.locator(".track-step.running").first().waitFor();
+    await page.locator(".tpl").first().waitFor();
+    await page.getByRole("button", { name: "+ Novo pipe" }).last().click();
+    await page.getByPlaceholder("Nome do pipe").fill("Release Web");
+    await page.getByRole("button", { name: "+ Etapa" }).click();
+    await page.getByLabel("Etapa 3").fill("Publicar");
+    await page.getByLabel("Harness da etapa").nth(2).selectOption("copilot");
+    await page.locator(".gate-toggle input").nth(2).check();
+    await page.waitForTimeout(1200);
+  }],
+  ["Escritório", "08-escritorio-com-pipe.png", false, async () => {
+    await page.waitForSelector("canvas.office-canvas");
+    const box = await page.locator("canvas.office-canvas").boundingBox();
+    if (box) await page.mouse.click(box.x + box.width * (240 / 480), box.y + box.height * (60 / 272));
+    await page.locator(".pipe-strip").first().waitFor();
+    await page.waitForTimeout(2500);
+  }],
 ];
 
 await page.goto(base + "/", { waitUntil: "networkidle" });

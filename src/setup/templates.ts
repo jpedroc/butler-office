@@ -1,4 +1,4 @@
-import type { Agent, Gate, Hook } from "../shared/types.js";
+import type { Agent, Gate, Hook, PipeStage, PipeTemplate } from "../shared/types.js";
 
 export interface ProjectSeed {
   id: string;
@@ -122,3 +122,43 @@ export const STARTER_SKILLS = [
 
 export const skillMarkdown = (s: { id: string; name: string; description: string; source?: string; body: string }) =>
   ["---", "name: " + JSON.stringify(s.name), "description: " + JSON.stringify(s.description), ...(s.source ? ["source: " + JSON.stringify(s.source)] : []), "---", "", s.body].join("\n");
+
+/* Default visual pipelines ("Pipes"). Generic, no personal data. */
+const stage = (id: string, name: string, harness: string, capability: string, instructions: string, requiresApproval = false): PipeStage => ({
+  id,
+  name,
+  harness,
+  capability,
+  requiresApproval,
+  instructions,
+});
+
+export const STARTER_PIPES: PipeTemplate[] = [
+  {
+    id: "entrega-completa",
+    name: "Entrega Completa",
+    description: "Da ideia à produção em 7 etapas, com aprovação humana antes de implantar.",
+    enabled: true,
+    stages: [
+      stage("planejar", "Planejar", "claude", "architecture", "Quebrar a tarefa em passos, riscos e critérios de aceite."),
+      stage("documentar", "Documentar", "cursor", "docs", "Registrar decisões e o plano na nota do projeto."),
+      stage("codar", "Codar", "codex", "code_edit", "Implementar a mudança em branch/worktree próprio."),
+      stage("testar", "Testar", "nitro", "mobile_emulator", "Rodar testes e o smoke test no emulador."),
+      stage("revisar", "Revisar", "claude", "code_review", "Revisar o diff: bugs, segurança e legibilidade."),
+      stage("preparar-implantacao", "Preparar implantação", "copilot", "devops", "Checar CI, variáveis de ambiente e plano de rollback."),
+      stage("implantar", "Implantar", "copilot", "devops", "Fazer o deploy em produção após aprovação humana.", true),
+    ],
+  },
+  {
+    id: "hotfix-incidente",
+    name: "Hotfix / Incidente",
+    description: "Caminho curto para incidentes: investigar, corrigir, testar e implantar com aprovação.",
+    enabled: true,
+    stages: [
+      stage("investigar", "Investigar", "claude", "code_review", "Reproduzir o erro e achar a causa raiz."),
+      stage("corrigir", "Corrigir", "codex", "code_edit", "Aplicar a correção mínima e segura."),
+      stage("testar", "Testar", "nitro", "mobile_emulator", "Validar a correção e rodar a regressão."),
+      stage("implantar", "Implantar", "copilot", "devops", "Fazer o deploy do hotfix após aprovação humana.", true),
+    ],
+  },
+];

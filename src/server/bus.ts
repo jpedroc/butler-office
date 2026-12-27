@@ -14,6 +14,7 @@ import {
 } from "../connectors/custom.js";
 import type { ConnectorInfo } from "../connectors/types.js";
 import { WorktreeCoordinator, type Allocation } from "./worktree.js";
+import { PipeService } from "./pipes.js";
 
 export class ForbiddenError extends Error {}
 
@@ -118,13 +119,16 @@ export class OfficeBus {
   readonly gates: JsonDirStore<Gate>;
   readonly skills: SkillStore;
   readonly coordinator: WorktreeCoordinator;
+  /** Visual development pipelines (templates + runs). */
+  readonly pipes: PipeService;
 
   constructor(
     readonly brainDir: string,
     readonly registry: ConnectorRegistry,
-    private readonly opts: { simulatedDelayMs?: number; simulate?: boolean } = {},
+    private readonly opts: { simulatedDelayMs?: number; simulate?: boolean; pipeAutoRun?: boolean } = {},
   ) {
     const setup = path.join(brainDir, "06-Setup");
+    this.pipes = new PipeService(this, { autoRun: opts.pipeAutoRun });
     this.projects = new ProjectStore(brainDir);
     this.agents = new JsonDirStore<Agent>(path.join(setup, "agents"), (r) => ({
       id: r.id,
@@ -502,6 +506,8 @@ export class OfficeBus {
   async chat(input: { projectId: string; message: string }): Promise<{ reply: string; session?: Session; created?: { kind: string; item: unknown } }> {
     const msg = input.message?.trim() ?? "";
     if (!msg) throw new ValidationError("mensagem vazia");
+    const piped = await this.pipes.handleChat(input.projectId, msg);
+    if (piped) return { reply: piped.reply, created: piped.created ?? (piped.run ? { kind: "pipe_run", item: piped.run } : undefined) };
     const created = await this.handleCreateCommand(msg);
     if (created) return created;
     const project = await this.projects.get(input.projectId);
