@@ -4,15 +4,18 @@ import { api, type ConnectorView } from "../api";
 import { Badge, Card, STATUS_LABEL, Toggle } from "../ui";
 import { SetupInteligente } from "./SetupInteligente";
 import { AddConnector } from "./AddConnector";
+import { UsageSummary } from "../components/UsageSummary";
+import type { UsageMetrics } from "../../shared/types";
 
 interface Props {
   projects: Project[];
   connectors: ConnectorView[];
+  metrics: UsageMetrics | null;
   refresh: () => void;
   notify: (msg: string, error?: boolean) => void;
 }
 
-export function Projetos({ projects, connectors, refresh, notify }: Props) {
+export function Projetos({ projects, connectors, metrics, refresh, notify }: Props) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repoPath, setRepoPath] = useState("");
@@ -31,8 +34,20 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
     }
   };
 
+  const cleanup = async () => {
+    try {
+      const r = await api.cleanupWorktrees();
+      notify(r.removed.length ? "🧹 " + r.removed.length + " worktree(s) removido(s)" + (r.freedPorts.length ? " · portas liberadas: " + r.freedPorts.map((p) => ":" + p).join(", ") : "") : "🧹 Nada para limpar: nenhum worktree encerrado");
+      refresh();
+    } catch (e) {
+      notify((e as Error).message, true);
+    }
+  };
+
   return (
-    <div className="grid-2">
+    <div className="stack">
+      <UsageSummary metrics={metrics} connectors={connectors} />
+      <div className="grid-2">
       <div className="stack">
         <SetupInteligente connectors={connectors} refresh={refresh} notify={notify} />
         <Card title="Projetos" icon="📁">
@@ -67,7 +82,16 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
             <button className="btn" type="submit">+ Adicionar projeto</button>
           </form>
         </Card>
-        <Card title="Sessões multi-agente & worktrees" icon="🌿">
+        <Card
+          title="Sessões multi-agente & worktrees"
+          icon="🌿"
+          actions={
+            <button className="btn small" onClick={() => void cleanup()} title="Remove worktrees de sessões encerradas (branches ficam) e libera as portas">
+              🧹 Limpar worktrees encerrados
+            </button>
+          }
+        >
+          <div className="table-wrap">
           <table className="table">
             <thead>
               <tr><th>Projeto</th><th>Sessão</th><th>Branch / worktree</th><th>Status</th></tr>
@@ -82,6 +106,8 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
                     <td>
                       <code>{s.branch}</code>
                       {s.isolated && <> <Badge tone="purple">isolado</Badge></>}
+                      {s.assignedPort && <> <span className="port-badge" title="Porta do dev server deste worktree">:{s.assignedPort}</span></>}
+                      {s.envIsolated && <> <span className="env-badge" title={s.dbIsolated ? "PORT e DATABASE_URL próprios" : "PORT próprio"}>.env isolado</span></>}
                       <div className="muted small mono">{s.worktree}</div>
                     </td>
                     <td><Badge tone={st.tone}>{st.text}</Badge></td>
@@ -90,6 +116,8 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
               })}
             </tbody>
           </table>
+          </div>
+          <p className="muted small">Cada worktree paralelo ganha porta própria (a partir de :3001) e, em repo local, uma cópia do <code>.env</code> (ignorado pelo git) com <code>PORT</code> e banco local isolados.</p>
         </Card>
       </div>
       <Card title="Conectores de harness (plugáveis)" icon="🔌">
@@ -151,6 +179,7 @@ export function Projetos({ projects, connectors, refresh, notify }: Props) {
         </ul>
         <AddConnector connectors={connectors} refresh={refresh} notify={notify} />
       </Card>
+      </div>
     </div>
   );
 }

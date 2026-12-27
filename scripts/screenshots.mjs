@@ -86,6 +86,39 @@ const shots = [
     await page.locator(".pipe-strip").first().waitFor();
     await page.waitForTimeout(2500);
   }],
+  ["Escritório", "09-inbox-atencao-e-diff.png", false, async () => {
+    await page.waitForSelector("canvas.office-canvas");
+    const box = await page.locator("canvas.office-canvas").boundingBox();
+    if (box) await page.mouse.click(box.x + box.width * (120 / 480), box.y + box.height * (60 / 272));
+    await page.locator(".agent-row .conflict-badge").first().waitFor();
+    await page.getByRole("button", { name: /Atenção/ }).click();
+    await page.locator(".inbox-item.conflict").first().waitFor();
+    await page.locator(".inbox-item.conflict", { hasText: "email.ts" }).first().getByRole("button", { name: /Ver diff/ }).first().click();
+    await page.locator(".diff-line.add").first().waitFor();
+    await page.locator(".diff-line.add").nth(1).click();
+    await page.locator("#diff-comment").fill("Use o mesmo retry do Incidente em src/lib/email.ts para não duplicar lógica");
+    await page.waitForTimeout(1200);
+  }],
+  ["Projetos & Conectores", "10-worktrees-metricas-modo-rapido.png", false, async () => {
+    // composite: Resumo de Uso + worktrees (Projetos) and the Quick Mode toggle (Pipes)
+    await page.waitForSelector(".port-badge");
+    await page.locator(".usage-bar").first().waitFor();
+    const usage = await page.locator(".usage").screenshot();
+    const sessions = await page.locator(".card", { hasText: "Sessões multi-agente & worktrees" }).screenshot();
+    await page.getByRole("tab", { name: "Pipes" }).click();
+    await page.getByRole("radio", { name: /Modo Rápido/ }).click();
+    await page.getByLabel("Título da tarefa").fill("Corrigir typo no rodapé");
+    await page.waitForTimeout(300);
+    const bar = await page.locator(".launch-bar").screenshot();
+    const img = (b, label) => "<figure><figcaption>" + label + "</figcaption><img src=\"data:image/png;base64," + b.toString("base64") + "\"></figure>";
+    const comp = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    await comp.setContent("<style>body{margin:0;padding:20px;background:repeating-linear-gradient(45deg,#2b2438 0 8px,#2f2740 8px 16px);font-family:system-ui,sans-serif}figure{margin:0 0 14px}figcaption{color:#ffd166;font-weight:700;margin:0 0 6px;font-size:14px}img{width:1400px;display:block}</style>" + img(bar, "Pipes · ⚡ Modo Rápido (1 agente) vs 🗺 Pipe Completo") + img(usage, "Projetos & Conectores · Resumo de Uso") + img(sessions, "Projetos & Conectores · Sessões, portas e .env isolado"));
+    await comp.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+    await comp.evaluate(() => document.querySelectorAll("img").forEach((i) => (i.style.width = i.naturalWidth / 2 + "px")));
+    await comp.screenshot({ path: path.join(out, "10-worktrees-metricas-modo-rapido.png"), fullPage: true });
+    await comp.close();
+    return true;
+  }],
 ];
 
 await page.goto(base + "/", { waitUntil: "networkidle" });
@@ -94,10 +127,15 @@ const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
 for (const [label, file, full, ready] of shots) {
   if (only && !only.some((p) => file.startsWith(p))) continue;
   await page.getByRole("tab", { name: label }).click();
-  await ready();
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(out, file), fullPage: full });
+  const handled = await ready();
+  if (handled !== true) {
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(out, file), fullPage: full });
+  }
   console.log("saved", path.join(out, file));
+  // drawers/modals stay open after a shot; start the next one from a clean page
+  await page.reload();
+  await page.waitForSelector(".tabs");
 }
 await browser.close();
 if (problems.length) {

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { PipeRun, Project, Session } from "../../shared/types";
+import { useEffect, useState } from "react";
+import type { InboxItem, PipeRun, Project, Session } from "../../shared/types";
 import { HarnessBadge, StageDots, isActiveRun, runProgress } from "./Pipes";
 import { api, type ConnectorView } from "../api";
 import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
@@ -10,13 +10,16 @@ interface Props {
   connectors: ConnectorView[];
   pipeRuns: PipeRun[];
   onOpenPipe: (runId: string) => void;
+  conflicts: InboxItem[];
+  onOpenDiff: (sessionId: string) => void;
+  focusRoom: { id: string; n: number } | null;
   refresh: () => void;
   notify: (msg: string, error?: boolean) => void;
 }
 
 const FOCUS_PRESETS = ["Back", "Front", "API", "Incidente", "Obs", "Review", "Emulador", "Docs", "Testes"];
 
-export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, refresh, notify }: Props) {
+export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflicts, onOpenDiff, focusRoom, refresh, notify }: Props) {
   const [night, setNight] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => orderRooms(projects)[0]?.id ?? null);
   const [chat, setChat] = useState("");
@@ -26,6 +29,10 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, refresh
   const [openLog, setOpenLog] = useState<string | null>(null);
   const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
+  useEffect(() => {
+    if (focusRoom) setSelected(focusRoom.id);
+  }, [focusRoom]);
+  const conflictFilesOf = (sessionId: string) => conflicts.filter((c) => c.sessionIds?.includes(sessionId)).map((c) => c.file!);
   const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
   const special = sel === "hub" || sel === "copa" || sel === "biblioteca";
@@ -77,9 +84,18 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, refresh
         <div className="agent-meta">
           <code title="branch">🌿 {s.branch}</code>
           {s.isolated && <Badge tone="purple">worktree isolado</Badge>}
+          {s.assignedPort && <span className="port-badge" title="Porta do dev server deste worktree">:{s.assignedPort}</span>}
+          {s.envIsolated && <span className="env-badge">.env isolado</span>}
           {s.projectName && <span className="muted">· {s.projectName}</span>}
         </div>
+        {conflictFilesOf(s.id).length > 0 && (
+          <div className="conflict-badge" title={conflictFilesOf(s.id).join(", ")}>
+            ⚠ Conflito em {conflictFilesOf(s.id)[0]}
+            {conflictFilesOf(s.id).length > 1 ? " +" + (conflictFilesOf(s.id).length - 1) : ""}
+          </div>
+        )}
         <div className="agent-actions">
+          <button className="btn small" onClick={() => onOpenDiff(s.id)}>🔍 Ver diff</button>
           <button className="btn small ghost" onClick={() => setOpenLog(openLog === s.id ? null : s.id)}>
             {openLog === s.id ? "Fechar log" : "Ver log"}
           </button>
@@ -134,6 +150,15 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, refresh
               <h2>🏠 {project.name}</h2>
               <Badge tone="blue">{active(project).length} sessões ativas</Badge>
             </header>
+            {conflicts.filter((c) => c.projectId === project.id).length > 0 && (
+              <div className="room-conflicts">
+                {conflicts
+                  .filter((c) => c.projectId === project.id)
+                  .map((c) => (
+                    <span key={c.id} className="conflict-badge">⚠ Conflito em {c.file}</span>
+                  ))}
+              </div>
+            )}
             <div className="card-body">
               {pipeRuns
                 .filter((r) => r.projectId === project.id && isActiveRun(r))

@@ -263,6 +263,31 @@ export function createApp(opts: AppOptions) {
     }),
   );
 
+  /* ------------------------- Attention, worktrees, conflicts, diffs, metrics ------------------------- */
+  api.get("/inbox", wrap(async (_req, res) => res.json(await bus.insights.inbox())));
+  api.get("/worktrees", wrap(async (_req, res) => res.json(await bus.worktrees())));
+  api.post("/worktrees/cleanup", wrap(async (_req, res) => res.json(await bus.cleanupWorktrees())));
+  api.get("/projects/:id/conflicts", wrap(async (req, res) => res.json(await bus.insights.conflicts(String(req.params.id)))));
+  api.get("/sessions/:id/diff", wrap(async (req, res) => res.json(await bus.insights.diff(String(req.params.id)))));
+  api.post(
+    "/sessions/:id/comment",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { file?: string; line?: number; comment?: string };
+      res.status(201).json(await bus.comment(String(req.params.id), { file: b.file, line: typeof b.line === "number" ? b.line : undefined, comment: b.comment }));
+    }),
+  );
+  api.get("/metrics", wrap(async (_req, res) => res.json(await bus.insights.metrics())));
+  // ⚡ Modo Rápido: one focused session, no multi-harness hand-offs (no token tax)
+  api.post(
+    "/quick",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { projectId?: string; prompt?: string; harness?: string };
+      if (!b.projectId || !b.prompt?.trim()) throw new ValidationError("projectId e prompt são obrigatórios");
+      const r = await bus.delegate({ projectId: b.projectId, prompt: b.prompt, harness: b.harness || undefined, focus: "Rápido" });
+      res.status(201).json({ mode: "quick", agents: 1, session: r.session, route: r.route });
+    }),
+  );
+
   /* ------------------------- Pipes ------------------------- */
   api.get("/pipes", wrap(async (_req, res) => res.json(await bus.pipes.list())));
   api.post(

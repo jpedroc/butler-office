@@ -68,6 +68,113 @@ export interface Session {
   log: string[];
   startedAt: string;
   routeReason?: string;
+  /** When the session stopped running (done, error, stopped or handed off). */
+  finishedAt?: string;
+  /** Dev-server port of this session's isolated worktree (3001, 3002, …). */
+  assignedPort?: number;
+  /** .env copied into the worktree with its own PORT (and DATABASE_URL when safe). */
+  envIsolated?: boolean;
+  dbIsolated?: boolean;
+  /** Commit the worktree branched from. */
+  baseRef?: string;
+  /** Worktree removed by cleanup (its port is free again). */
+  worktreeCleaned?: boolean;
+  /** Files this session touches (sample metadata in demo/simulation; real repos use git). */
+  touchedFiles?: string[];
+  /** Diff review comments sent back to the agent. */
+  comments?: SessionComment[];
+}
+
+export interface SessionComment {
+  file: string;
+  line?: number;
+  comment: string;
+  at: string;
+}
+
+/* ------------------------- Attention, conflicts, diffs, metrics ------------------------- */
+
+export interface FileConflict {
+  file: string;
+  sessions: { id: string; harness: string; focus: string }[];
+}
+
+export type InboxKind = "pipe_gate" | "session_gate" | "loop_warning" | "conflict";
+
+export interface InboxItem {
+  id: string;
+  kind: InboxKind;
+  projectId: string;
+  projectName: string;
+  title: string;
+  detail: string;
+  harness?: string;
+  runId?: string;
+  stageId?: string;
+  sessionId?: string;
+  file?: string;
+  sessionIds?: string[];
+  at?: string;
+}
+
+export interface DiffLine {
+  type: "add" | "del" | "ctx";
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface FileDiff {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  additions: number;
+  deletions: number;
+  hunks: { header: string; lines: DiffLine[] }[];
+}
+
+export interface SessionDiff {
+  sessionId: string;
+  mode: "git" | "sample";
+  files: FileDiff[];
+}
+
+export interface HarnessUsage {
+  id: string;
+  name: string;
+  sessions: number;
+  active: number;
+  estimatedTokens: number;
+  durationMs: number;
+  /** Share of the estimated daily budget (0–1). */
+  quotaPct: number;
+}
+
+export interface PipeUsage {
+  runId: string;
+  title: string;
+  pipeName: string;
+  projectId: string;
+  stagesRun: number;
+  providerSwitches: number;
+  estimatedTokens: number;
+  durationMs: number;
+  tokenTaxWarning?: string;
+}
+
+export interface SessionUsage {
+  id: string;
+  projectId: string;
+  harness: string;
+  focus: string;
+  durationMs: number;
+  estimatedTokens: number;
+}
+
+export interface UsageMetrics {
+  totals: { sessions: number; activeSessions: number; estimatedTokens: number; durationMs: number; dailyBudgetPerHarness: number };
+  harnesses: HarnessUsage[];
+  pipes: PipeUsage[];
+  sessions: SessionUsage[];
 }
 
 export interface Project {

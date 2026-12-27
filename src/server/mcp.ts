@@ -131,6 +131,30 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
       },
     },
     {
+      name: "get_inbox",
+      description: "Tudo que espera decisão humana: gates de pipe, sessões aguardando aprovação, limite de voltas e conflitos de arquivo.",
+      inputSchema: obj({}),
+      handler: async () => bus.insights.inbox(),
+    },
+    {
+      name: "get_session_diff",
+      description: "Diff estruturado de uma sessão (git real no repo local; exemplo no modo demo).",
+      inputSchema: obj({ sessionId: s }, ["sessionId"]),
+      handler: async (a) => bus.insights.diff(str(a.sessionId) ?? ""),
+    },
+    {
+      name: "comment_on_diff",
+      description: "Manda um comentário de review (arquivo/linha) de volta para o agente da sessão.",
+      inputSchema: obj({ sessionId: s, file: s, line: { type: "number" }, comment: s }, ["sessionId", "comment"]),
+      handler: async (a) => bus.comment(str(a.sessionId) ?? "", { file: str(a.file), line: typeof a.line === "number" ? a.line : undefined, comment: str(a.comment) }),
+    },
+    {
+      name: "get_metrics",
+      description: "Uso estimado: tokens/tempo por sessão, harness e pipe, com aviso de imposto de token por trocas de harness.",
+      inputSchema: obj({}),
+      handler: async () => bus.insights.metrics(),
+    },
+    {
       name: "list_pipes",
       description: "Lista templates de pipe (etapas, harness, gates) e os pipe runs (opcionalmente de um projeto).",
       inputSchema: obj({ projectId: s }),
