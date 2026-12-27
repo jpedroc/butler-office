@@ -11,3 +11,26 @@ port: 4747
 
 # true = simula todos os harnesses (útil para testar roteamento sem CLIs)
 simulate: false
+
+# Conectores sem código (opcional). Também dá para plugar pela UI
+# (Projetos & Conectores → "+ Adicionar conector"), pela API (POST /api/connectors),
+# pelo MCP (register_connector) ou pelo chat ("plugar opencode").
+# Os criados pela UI/API/MCP ficam em <brainDir>/06-Setup/connectors/<id>.json.
+# Placeholders em argsTemplate: {{prompt}} {{projectId}} {{taskId}} {{capabilities}} {{branch}} {{cwd}}
+# connectors:
+#   - id: opencode
+#     name: OpenCode
+#     cliCommand: opencode
+#     argsTemplate: ["run", "{{prompt}}"]
+#     capabilities: [code_edit, refactor, tests, docs]
+#     color: "#0ea5e9"
+#     badge: OC
+#   - id: hermes
+#     name: Hermes
+#     cliCommand: hermes
+#     argsTemplate: ["chat", "-q", "{{prompt}}"]
+#     capabilities: [code_edit, docs, research]
+#     exclusiveCapabilities: [deep_research]   # opcional: roteia só para cá
+#     color: "#c026d3"
+#     badge: HM
+#     enabled: true

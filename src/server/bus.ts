@@ -3,8 +3,19 @@ import path from "node:path";
 import type { ConnectorRegistry, RouteDecision } from "../connectors/registry.js";
 import type { CanonicalHook, HookSyncResult } from "../connectors/hooks.js";
 import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type Skill } from "../shared/types.js";
-import { appendLine, JsonDirStore, NotFoundError, ProjectStore, SkillStore, ValidationError } from "./store.js";
+import { appendLine, ConflictError, JsonDirStore, NotFoundError, ProjectStore, SkillStore, ValidationError } from "./store.js";
+import {
+  CONNECTOR_PRESETS,
+  createDeclarativeConnector,
+  deleteConnectorDef,
+  saveConnectorDef,
+  validateConnectorDef,
+  type DeclarativeConnectorDef,
+} from "../connectors/custom.js";
+import type { ConnectorInfo } from "../connectors/types.js";
 import { WorktreeCoordinator, type Allocation } from "./worktree.js";
+
+export class ForbiddenError extends Error {}
 
 export class GateBlockedError extends Error {
   constructor(public readonly gate: Gate, message: string) {
@@ -111,7 +122,7 @@ export class OfficeBus {
   constructor(
     readonly brainDir: string,
     readonly registry: ConnectorRegistry,
-    private readonly opts: { simulatedDelayMs?: number } = {},
+    private readonly opts: { simulatedDelayMs?: number; simulate?: boolean } = {},
   ) {
     const setup = path.join(brainDir, "06-Setup");
     this.projects = new ProjectStore(brainDir);
@@ -401,8 +412,63 @@ export class OfficeBus {
       .map((x) => x.id);
   }
 
+  /* ------------------------- Zero-code connectors ------------------------- */
+
+  /** Registers a declarative CLI harness (persisted in 06-Setup/connectors/<id>.json). */
+  async registerConnector(input: unknown, opts: { persist?: boolean } = {}): Promise<ConnectorInfo> {
+    let def: DeclarativeConnectorDef;
+    try {
+      def = validateConnectorDef(input);
+    } catch (e) {
+      throw new ValidationError((e as Error).message);
+    }
+    if (this.registry.get(def.id)) throw new ConflictError("Conector já existe: " + def.id);
+    try {
+      this.registry.register(createDeclarativeConnector(def, { simulate: this.opts.simulate }), opts.persist === false ? "runtime" : "brain");
+    } catch (e) {
+      throw new ValidationError((e as Error).message);
+    }
+    if (def.enabled === false) this.registry.setEnabled(def.id, false);
+    if (opts.persist !== false) await saveConnectorDef(this.brainDir, def);
+    return this.registry.info(def.id)!;
+  }
+
+  /** Removes a declarative connector. Built-ins are protected. */
+  async removeConnector(id: string): Promise<void> {
+    const origin = this.registry.origin(id);
+    if (!origin) throw new NotFoundError("Conector não encontrado: " + id);
+    if (origin === "builtin") throw new ForbiddenError("Conectores embutidos não podem ser removidos — desative pelo botão.");
+    if (origin === "config") throw new ValidationError("Este conector está em butler-office.config.yaml — remova de lá.");
+    this.registry.unregister(id);
+    await deleteConnectorDef(this.brainDir, id);
+  }
+
+  /** "plugar opencode" / "criar conector Foo cli foo capacidades code_edit,docs". */
+  private async handleConnectorCommand(message: string): Promise<{ reply: string; created: { kind: string; item: unknown } } | null> {
+    const m =
+      /^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+|um\s+)?conector\s+(.+)$/is.exec(message) ??
+      /^\s*(?:mordomo,?\s*)?(?:plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+)?(opencode|hermes)\b.*$/is.exec(message);
+    if (!m) return null;
+    const rest = m[1]!.trim();
+    const preset = CONNECTOR_PRESETS.find((p) => p.id === rest.split(/\s+/)[0]!.toLowerCase() || p.name.toLowerCase() === rest.toLowerCase());
+    let def: unknown = preset;
+    if (!preset) {
+      const cli = /\b(?:cli|comando|bin[aá]rio)\s+([^\s,]+)/i.exec(rest)?.[1];
+      const caps = /\bcapacidades?\s+(.+)$/i.exec(rest)?.[1];
+      const name = rest.split(/\s+(?:cli|comando|bin[aá]rio|capacidades?)\s+/i)[0]!.trim();
+      def = { name, cliCommand: cli ?? name.toLowerCase().replace(/[^a-z0-9._-]/g, ""), capabilities: caps ? caps.split(/[,\s]+/).filter(Boolean) : undefined };
+    }
+    const info = await this.registerConnector(def);
+    return {
+      reply: "🔌 Pluguei o conector '" + info.name + "' ($ " + info.cliCommand + ", " + info.capabilities.join(", ") + "). Já aparece no escritório, no + Sessão e no handoff.",
+      created: { kind: "connector", item: info },
+    };
+  }
+
   /** "criar skill|hook|gate|agente ..." commands from the Butler Chat. */
   async handleCreateCommand(message: string): Promise<{ reply: string; created: { kind: string; item: unknown } } | null> {
+    const connector = await this.handleConnectorCommand(message);
+    if (connector) return connector;
     const m = /^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo|nova)\s+(skill|hook|gate|agente|agent)\s+(.+)$/is.exec(message);
     if (!m) return null;
     const kind = m[1]!.toLowerCase();

@@ -5,6 +5,9 @@ export const CANONICAL_EVENTS: CanonicalEvent[] = ["sessionStart", "postToolUse"
 
 export class RoutingError extends Error {}
 
+/** Where a connector came from: code, butler-office.config.yaml, the brain folder, or registered at runtime. */
+export type ConnectorOrigin = "builtin" | "config" | "brain" | "runtime";
+
 export interface RouteDecision {
   connector: HarnessConnector;
   reason: string;
@@ -18,20 +21,32 @@ export interface RouteDecision {
 export class ConnectorRegistry {
   private readonly connectors = new Map<string, HarnessConnector>();
   private readonly disabled = new Set<string>();
+  private readonly origins = new Map<string, ConnectorOrigin>();
 
-  register(connector: HarnessConnector): this {
+  /** Registers a connector. origin "builtin" = shipped in code; others are declarative (zero-code). */
+  register(connector: HarnessConnector, origin: ConnectorOrigin = "builtin"): this {
     if (this.connectors.has(connector.id)) throw new Error("Connector already registered: " + connector.id);
     for (const cap of connector.exclusiveCapabilities) {
       const owner = this.exclusiveOwner(cap);
       if (owner) throw new Error("Capability " + cap + " is already exclusive to " + owner.id);
     }
     this.connectors.set(connector.id, connector);
+    this.origins.set(connector.id, origin);
     return this;
   }
 
   unregister(id: string): boolean {
     this.disabled.delete(id);
+    this.origins.delete(id);
     return this.connectors.delete(id);
+  }
+
+  origin(id: string): ConnectorOrigin | undefined {
+    return this.origins.get(id);
+  }
+
+  isBuiltin(id: string): boolean {
+    return this.origins.get(id) === "builtin";
   }
 
   get(id: string): HarnessConnector | undefined {
@@ -104,6 +119,8 @@ export class ConnectorRegistry {
       avatar: c.avatar,
       enabled: this.isEnabled(c.id),
       hookFile: c.hookFile,
+      origin: this.origins.get(c.id) ?? "builtin",
+      custom: (this.origins.get(c.id) ?? "builtin") !== "builtin",
       nativeHookEvents: CANONICAL_EVENTS.filter((ev) => c.hookMode(ev) === "native"),
     };
   }

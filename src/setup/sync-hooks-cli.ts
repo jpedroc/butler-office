@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { createDefaultRegistry } from "../connectors/index.js";
+import { createRegistry } from "../connectors/index.js";
 import { OfficeBus } from "../server/bus.js";
 import { loadConfig } from "../server/config.js";
 
@@ -16,7 +16,7 @@ const dir = path.resolve(arg("dir") ?? process.cwd());
 const brain = arg("brain") ?? (existsSync(path.join(dir, "06-Setup", "hooks")) ? dir : config.brainDir);
 const harnesses = arg("harness")?.split(",").map((s) => s.trim()).filter(Boolean);
 
-const bus = new OfficeBus(path.resolve(brain), createDefaultRegistry());
+const bus = new OfficeBus(path.resolve(brain), createRegistry({ brainDir: path.resolve(brain), configDefs: config.connectors }).registry);
 const { results } = await bus.syncHooks({ dir, harnesses, dryRun: process.argv.includes("--dry-run") });
 
 console.log("🪝 Hooks canônicos de " + path.resolve(brain) + " → " + dir + (process.argv.includes("--dry-run") ? " (dry-run)" : ""));

@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import type { OfficeBus } from "./bus.js";
+import { CONNECTOR_PRESETS } from "../connectors/custom.js";
 import { HOOK_EVENTS, type GateTrigger, type HookEvent } from "../shared/types.js";
 
 interface JsonRpcRequest {
@@ -96,6 +97,37 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
       inputSchema: obj({ name: s, mode: { type: "string", enum: ["block", "warn"] }, trigger: s, description: s }, ["name"]),
       handler: async (a) =>
         bus.createGate({ name: str(a.name) ?? "", mode: str(a.mode) as "block" | "warn" | undefined, trigger: str(a.trigger) as GateTrigger | undefined, description: str(a.description) }),
+    },
+    {
+      name: "register_connector",
+      description:
+        "Pluga um harness de CLI sem código (ex.: OpenCode, Hermes). Use preset 'opencode'|'hermes' ou informe name, cliCommand, argsTemplate (com {{prompt}}), capabilities, exclusiveCapabilities, color, badge.",
+      inputSchema: obj({
+        preset: { type: "string", enum: CONNECTOR_PRESETS.map((p) => p.id) },
+        id: s,
+        name: s,
+        cliCommand: s,
+        argsTemplate: { type: "array", items: s },
+        capabilities: { type: "array", items: s },
+        exclusiveCapabilities: { type: "array", items: s },
+        color: s,
+        badge: s,
+        enabled: { type: "boolean" },
+      }),
+      handler: async (a) => {
+        const preset = CONNECTOR_PRESETS.find((p) => p.id === str(a.preset));
+        const { preset: _p, ...rest } = a;
+        return bus.registerConnector(preset ? { ...preset, ...rest } : rest);
+      },
+    },
+    {
+      name: "remove_connector",
+      description: "Remove um conector declarativo (embutidos são protegidos).",
+      inputSchema: obj({ id: s }, ["id"]),
+      handler: async (a) => {
+        await bus.removeConnector(str(a.id) ?? "");
+        return { removed: str(a.id) };
+      },
     },
     {
       name: "sync_hooks",

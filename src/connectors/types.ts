@@ -97,5 +97,9 @@ export interface ConnectorInfo {
   enabled: boolean;
   hookFile?: string;
   nativeHookEvents: string[];
+  /** builtin | config | brain | runtime */
+  origin?: string;
+  /** true for declarative (zero-code) connectors — these can be removed. */
+  custom?: boolean;
   health?: HealthStatus;
 }

@@ -2,7 +2,7 @@
 
 Um escritório **local-first** para orquestrar vários agentes de código (Codex, Cursor, Claude Code, Nitro, Copilot…) num só lugar, com:
 
-- **Conectores de harness plugáveis** — cada harness é um arquivo; capacidades exclusivas são roteadas sozinhas (ex.: `mobile_emulator` → **Nitro**) e cada conector traduz os hooks canônicos para o formato nativo.
+- **Conectores de harness plugáveis** — sem código (YAML, UI, API ou MCP; presets OpenCode/Hermes) ou um arquivo TS; capacidades exclusivas são roteadas sozinhas (ex.: `mobile_emulator` → **Nitro**) e cada conector traduz os hooks canônicos para o formato nativo.
 - **Várias sessões do mesmo harness por projeto** — cada personagem é uma sessão com foco próprio (`Back`, `Incidente`, `Front`, `Obs`…).
 - **Setup Inteligente** — detecta runners, varre seus repositórios e pré-preenche o segundo cérebro sem sobrescrever nada.
 - **Office Bus MCP** (`POST /mcp`, JSON-RPC 2.0) — delegação, handoff, estado de projeto com lock otimista, propostas de skill e aprendizados.
@@ -132,7 +132,25 @@ curl -s http://127.0.0.1:4747/mcp -H 'content-type: application/json' \
 
 Ferramentas: `list_projects`, `get_project`, `update_project_status` (com `expectedVersion`), `delegate_task`, `handoff`, `list_connectors`, `list_agents`, `list_skills`, `propose_skill`, `create_agent`, `create_skill`, `create_hook`, `create_gate`, `sync_hooks`, `log_learning`.
 
-## Plugando um novo harness
+## Conectores sem código (OpenCode, Hermes, …)
+
+Qualquer harness de CLI pluga **sem escrever código**. Ganha de graça: health check do CLI (Setup Inteligente), fallback de simulação, hooks via wrapper Butler (`.butler-office/hooks/<id>.wrapper.json`), roteamento por capacidade, sala no escritório (uniforme na cor + badge), `+ Sessão` e handoff.
+
+- **UI**: Projetos & Conectores → **+ Adicionar conector (sem código)**, ou os presets 1-clique **⚡ OpenCode** / **⚡ Hermes**.
+- **YAML** (`butler-office.config.yaml`):
+
+```yaml
+connectors:
+  - { id: opencode, name: OpenCode, cliCommand: opencode, argsTemplate: ["run", "{{prompt}}"], capabilities: [code_edit, tests], color: "#0ea5e9", badge: OC }
+  - { id: hermes, name: Hermes, cliCommand: hermes, argsTemplate: ["chat", "-q", "{{prompt}}"], capabilities: [research], exclusiveCapabilities: [deep_research], color: "#c026d3", badge: HM }
+```
+
+- **API**: `POST /api/connectors` com `{ "preset": "opencode" }` ou a definição completa; `DELETE /api/connectors/:id` (embutidos são protegidos).
+- **MCP**: `register_connector` / `remove_connector`. **Chat**: "plugar opencode" ou "criar conector Aider cli aider capacidades refactor, tests".
+
+Os criados pela UI/API/MCP/chat ficam em `<brainDir>/06-Setup/connectors/<id>.json` e são carregados no startup junto com os do YAML. Os args nunca passam por shell: cada item do `argsTemplate` vira um argumento.
+
+## Plugando um novo harness (em código)
 
 ```ts
 // src/connectors/aider.ts
@@ -171,6 +189,10 @@ Registre em `BUILTIN_CONNECTORS` (`src/connectors/index.ts`) ou em runtime com `
 | Projetos & Conectores | Agentes & Skills | Hooks & Gates |
 | --- | --- | --- |
 | ![](docs/screenshots/02-projetos-conectores.png) | ![](docs/screenshots/03-agentes-skills.png) | ![](docs/screenshots/04-hooks-gates.png) |
+
+| Conectores sem código | OpenCode no escritório |
+|---|---|
+| ![](docs/screenshots/05-conectores-declarativos.png) | ![](docs/screenshots/06-escritorio-opencode.png) |
 
 ## Licença
 

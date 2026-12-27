@@ -45,6 +45,8 @@ export const api = {
   createProject: (b: { name: string; description?: string; repoPath?: string }) => req<Project>("POST", "/api/projects", b),
   connectors: () => req<ConnectorView[]>("GET", "/api/connectors"),
   toggleConnector: (id: string) => req<ConnectorInfo>("POST", "/api/connectors/" + id + "/toggle"),
+  addConnector: (b: Record<string, unknown>) => req<ConnectorView>("POST", "/api/connectors", b),
+  removeConnector: (id: string) => req<void>("DELETE", "/api/connectors/" + id),
   delegate: (b: { projectId: string; prompt: string; capabilities?: string[]; harness?: string; focus?: string }) =>
     req<{ session: Session; route: { harness: string; reason: string } }>("POST", "/api/delegate", b),
   handoff: (b: { sessionId: string; toHarness: string; note?: string }) => req<{ session: Session }>("POST", "/api/handoff", b),

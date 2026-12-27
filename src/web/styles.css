@@ -162,3 +162,19 @@ input:focus, select:focus { outline: 3px solid var(--gold); outline-offset: 0; }
 .sync-result { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .sync-row { border: 2px solid var(--line); border-left-width: 6px; background: #fffaf0; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
 .btn:disabled { opacity: 0.6; cursor: wait; }
+
+/* zero-code connectors */
+.add-connector { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border, #2a3350); display: flex; flex-direction: column; gap: 10px; }
+.add-connector-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.btn.ghost { background: transparent; border: 1px dashed currentColor; }
+.btn.preset { display: inline-flex; align-items: center; gap: 6px; }
+.btn.preset:disabled { opacity: .55; cursor: default; }
+.swatch-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+.connector-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.connector-form .form-row, .connector-form p { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.color-pick { display: inline-flex; align-items: center; gap: 6px; }
+.color-pick input[type=color] { width: 36px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
+.badge-input { width: 150px; text-transform: uppercase; }
+.badge-input::placeholder { text-transform: none; }
+.btn-remove { margin-left: auto; background: none; border: none; color: inherit; opacity: .45; font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.btn-remove:hover { opacity: 1; color: #f87171; background: rgba(248,113,113,.1); }
