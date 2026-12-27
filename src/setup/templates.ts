@@ -124,14 +124,15 @@ export const skillMarkdown = (s: { id: string; name: string; description: string
   ["---", "name: " + JSON.stringify(s.name), "description: " + JSON.stringify(s.description), ...(s.source ? ["source: " + JSON.stringify(s.source)] : []), "---", "", s.body].join("\n");
 
 /* Default visual pipelines ("Pipes"). Generic, no personal data. */
-const stage = (id: string, name: string, harness: string, capability: string, instructions: string, requiresApproval = false): PipeStage => ({
-  id,
-  name,
-  harness,
-  capability,
-  requiresApproval,
-  instructions,
-});
+const stage = (
+  id: string,
+  name: string,
+  harness: string,
+  capability: string,
+  instructions: string,
+  requiresApproval = false,
+  extra: Partial<PipeStage> = {},
+): PipeStage => ({ id, name, harness, capability, requiresApproval, instructions, ...extra });
 
 export const STARTER_PIPES: PipeTemplate[] = [
   {
@@ -140,11 +141,11 @@ export const STARTER_PIPES: PipeTemplate[] = [
     description: "Da ideia à produção em 7 etapas, com aprovação humana antes de implantar.",
     enabled: true,
     stages: [
-      stage("planejar", "Planejar", "claude", "architecture", "Quebrar a tarefa em passos, riscos e critérios de aceite."),
+      stage("planejar", "Planejar", "claude", "architecture", "Quebrar a tarefa em passos, riscos e critérios de aceite.", true, { approvalTiming: "after" }),
       stage("documentar", "Documentar", "cursor", "docs", "Registrar decisões e o plano na nota do projeto."),
       stage("codar", "Codar", "codex", "code_edit", "Implementar a mudança em branch/worktree próprio."),
-      stage("testar", "Testar", "nitro", "mobile_emulator", "Rodar testes e o smoke test no emulador."),
-      stage("revisar", "Revisar", "claude", "code_review", "Revisar o diff: bugs, segurança e legibilidade."),
+      stage("testar", "Testar", "nitro", "mobile_emulator", "Rodar testes e o smoke test no emulador.", false, { onRejectStageId: "codar" }),
+      stage("revisar", "Revisar", "claude", "code_review", "Revisar o diff: bugs, segurança e legibilidade.", false, { onRejectStageId: "codar" }),
       stage("preparar-implantacao", "Preparar implantação", "copilot", "devops", "Checar CI, variáveis de ambiente e plano de rollback."),
       stage("implantar", "Implantar", "copilot", "devops", "Fazer o deploy em produção após aprovação humana.", true),
     ],
@@ -157,7 +158,7 @@ export const STARTER_PIPES: PipeTemplate[] = [
     stages: [
       stage("investigar", "Investigar", "claude", "code_review", "Reproduzir o erro e achar a causa raiz."),
       stage("corrigir", "Corrigir", "codex", "code_edit", "Aplicar a correção mínima e segura."),
-      stage("testar", "Testar", "nitro", "mobile_emulator", "Validar a correção e rodar a regressão."),
+      stage("testar", "Testar", "nitro", "mobile_emulator", "Validar a correção e rodar a regressão.", false, { onRejectStageId: "corrigir" }),
       stage("implantar", "Implantar", "copilot", "devops", "Fazer o deploy do hotfix após aprovação humana.", true),
     ],
   },

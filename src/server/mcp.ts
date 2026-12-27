@@ -145,7 +145,10 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
           description: s,
           stages: {
             type: "array",
-            items: obj({ name: s, harness: s, capability: s, requiresApproval: { type: "boolean" }, instructions: s }, ["name"]),
+            items: obj(
+              { name: s, harness: s, capability: s, requiresApproval: { type: "boolean" }, approvalTiming: { type: "string", enum: ["before", "after"] }, onRejectStageId: s, instructions: s },
+              ["name"],
+            ),
           },
         },
         ["name", "stages"],
@@ -160,9 +163,20 @@ export function buildTools(bus: OfficeBus): ToolDef[] {
     },
     {
       name: "approve_pipe_stage",
-      description: "Aprova a etapa com gate humano (waiting_approval) de um pipe run e continua. reject=true rejeita e volta uma etapa.",
-      inputSchema: obj({ runId: s, reject: { type: "boolean" }, reason: s }, ["runId"]),
-      handler: async (a) => (a.reject === true ? bus.pipes.reject(str(a.runId) ?? "", str(a.reason)) : bus.pipes.approve(str(a.runId) ?? "")),
+      description:
+        "Decisão humana na etapa atual. Sem reject: aprova e continua (comment vira contexto da próxima etapa). Com reject=true: pede ajuste com feedback e volta para targetStageId (a própria etapa = refazer; omitido = onRejectStageId ou etapa anterior).",
+      inputSchema: obj({ runId: s, comment: s, reject: { type: "boolean" }, feedback: s, targetStageId: s }, ["runId"]),
+      handler: async (a) =>
+        a.reject === true
+          ? bus.pipes.reject(str(a.runId) ?? "", { feedback: str(a.feedback) ?? str(a.comment), targetStageId: str(a.targetStageId), by: "human" })
+          : bus.pipes.approve(str(a.runId) ?? "", { comment: str(a.comment) }),
+    },
+    {
+      name: "reject_pipe_stage",
+      description:
+        "Para agentes: a etapa atual (ex.: Revisar/Testar) encontrou problemas. Envia o run de volta para onRejectStageId (ex.: Codar) com os achados em reason. Respeita maxAutoLoops: passou do limite, pausa para decisão humana.",
+      inputSchema: obj({ runId: s, reason: s, targetStageId: s }, ["runId", "reason"]),
+      handler: async (a) => bus.pipes.stageFail(str(a.runId) ?? "", { reason: str(a.reason) ?? "", targetStageId: str(a.targetStageId) }),
     },
     {
       name: "advance_pipe",

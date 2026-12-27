@@ -57,6 +57,62 @@ export function StageDots({ run }: { run: PipeRun }) {
   );
 }
 
+/** Feedback box + rollback target + decision buttons for the current stage. */
+function StageControls({ run, index, act }: { run: PipeRun; index: number; act: (fn: () => Promise<unknown>, ok: string) => Promise<void> }) {
+  const stage = run.stages[index]!;
+  const earlier = run.stages.slice(0, index);
+  const ruleIdx = stage.onRejectStageId ? run.stages.findIndex((s) => s.id === stage.onRejectStageId) : -1;
+  const defaultTarget = ruleIdx >= 0 && ruleIdx <= index ? run.stages[ruleIdx]!.id : (earlier[earlier.length - 1]?.id ?? stage.id);
+  const [feedback, setFeedback] = useState("");
+  const [target, setTarget] = useState(defaultTarget);
+  const targetName = run.stages.find((s) => s.id === target)?.name ?? "";
+  return (
+    <div className="stage-controls">
+      <label className="fb-label" htmlFor={"fb-" + run.id}>Feedback / comentário para o agente</label>
+      <textarea
+        id={"fb-" + run.id}
+        rows={2}
+        value={feedback}
+        onChange={(e) => setFeedback(e.target.value)}
+        placeholder={stage.status === "waiting_approval" ? "Opcional ao aprovar · obrigatório ao pedir ajuste" : "O que precisa mudar?"}
+      />
+      <div className="controls-row">
+        <label className="target-pick">
+          <span className="muted small">Destino ao pedir ajuste</span>
+          <select aria-label="Destino ao pedir ajuste" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value={stage.id}>Refazer esta etapa</option>
+            {[...earlier].reverse().map((s) => (
+              <option key={s.id} value={s.id}>Voltar p/ {s.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="stage-actions">
+          {stage.status === "waiting_approval" ? (
+            <button className="btn green" onClick={() => act(() => api.approvePipe(run.id, feedback.trim() || undefined), "✅ Aprovado — seguindo o pipe")}>✅ Aprovar e continuar</button>
+          ) : (
+            <button className="btn" onClick={() => act(() => api.advancePipe(run.id), "⏭ Etapa avançada")}>⏭ Avançar etapa</button>
+          )}
+          {stage.status !== "pending" && (
+            <button
+              className="btn warn"
+              disabled={!feedback.trim()}
+              title={feedback.trim() ? "" : "Escreva o feedback para o agente"}
+              onClick={() =>
+                act(
+                  () => api.rejectPipe(run.id, { feedback: feedback.trim(), targetStageId: target }),
+                  target === stage.id ? "↩️ Refazendo " + stage.name + " com o seu feedback" : "↩️ Voltando para " + targetName + " com o seu feedback",
+                )
+              }
+            >
+              ↩️ Pedir ajuste / Voltar
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, refresh, notify }: Props) {
   const [templates, setTemplates] = useState<PipeTemplate[]>([]);
   const [form, setForm] = useState({ projectId: "", pipeId: "", title: "" });
@@ -150,6 +206,7 @@ export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, 
         )}
         {run ? (
           <>
+            {run.warning && <div className="loop-warning">{run.warning}</div>}
             <div className="track" role="list" aria-label={"Etapas do pipe " + run.pipeName}>
               {run.stages.map((s, i) => (
                 <div key={s.id + i} className={"track-step " + s.status + (i === run.current && isActiveRun(run) ? " current" : "") + (i === sel ? " selected" : "")} role="listitem">
@@ -180,23 +237,46 @@ export function Pipes({ projects, connectors, runs, selectedRunId, onSelectRun, 
                   <Badge tone={STAGE_LABEL[stage.status]?.tone ?? "neutral"}>{STAGE_LABEL[stage.status]?.text ?? stage.status}</Badge>
                 </div>
                 <p className="stage-instr">{stage.instructions || "Sem instruções."}</p>
-                {stage.status === "waiting_approval" && <div className="gate-banner">🔒 Gate humano: esta etapa só roda com a sua aprovação.</div>}
+                {stage.status === "waiting_approval" && !stage.guardPaused && (
+                  <div className="gate-banner">
+                    {stage.approvalTiming === "after" && stage.finishedAt
+                      ? "🔒 Gate humano: valide o resultado desta etapa antes de seguir."
+                      : "🔒 Gate humano: esta etapa só roda com a sua aprovação."}
+                  </div>
+                )}
+                {(stage.notes ?? []).length > 0 && (
+                  <ul className="stage-notes">
+                    {(stage.notes ?? []).slice(-3).map((n, k) => (
+                      <li key={k}>💬 {n}</li>
+                    ))}
+                  </ul>
+                )}
                 {stage.outputSummary && <p className="stage-out">📝 {stage.outputSummary}</p>}
                 {sessionLog(stage).length > 0 && <pre className="log">{sessionLog(stage).slice(-6).join("\n")}</pre>}
-                {sel === run.current && isActiveRun(run) || (sel === run.current && run.status === "rejected") ? (
-                  <div className="stage-actions">
-                    {stage.status === "waiting_approval" ? (
-                      <button className="btn green" onClick={() => act(() => api.approvePipe(run.id), "✅ Aprovado — seguindo o pipe")}>✅ Aprovar e continuar</button>
-                    ) : (
-                      <button className="btn" onClick={() => act(() => api.advancePipe(run.id), "⏭ Etapa avançada")}>⏭ Avançar etapa</button>
-                    )}
-                    {(stage.status === "running" || stage.status === "waiting_approval") && (
-                      <button className="btn ghost" onClick={() => act(() => api.rejectPipe(run.id), "↩️ Rejeitado — voltando uma etapa")}>↩️ Rejeitar / Voltar</button>
-                    )}
-                  </div>
+                {sel === run.current && (isActiveRun(run) || run.status === "rejected") ? (
+                  <StageControls key={run.id + stage.id + stage.attempts + stage.status} run={run} index={sel} act={act} />
                 ) : (
                   <p className="muted small">{sel < run.current || run.status === "done" ? "Etapa já passou." : "Etapa futura — chega a vez dela depois de " + run.stages[run.current]?.name + "."}</p>
                 )}
+              </div>
+            )}
+            {run.history.length > 0 && (
+              <div className="run-history">
+                <h4>🔁 Histórico de voltas / feedbacks</h4>
+                <ul>
+                  {[...run.history].reverse().map((h, k) => {
+                    const nm = (id: string) => run.stages.find((x) => x.id === id)?.name ?? id;
+                    return (
+                      <li key={k} className={h.kind}>
+                        <span className="h-icon">{h.kind === "rollback" ? "↩" : "💬"}</span>
+                        <span className="h-by" title={h.by === "human" ? "humano" : "agente"}>{h.by === "human" ? "👤" : "🤖"}</span>
+                        <strong>{nm(h.fromStageId)} → {nm(h.toStageId)}</strong>
+                        {h.feedback && <span className="h-fb">: “{h.feedback}”</span>}
+                        <span className="muted small h-at">{new Date(h.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
           </>

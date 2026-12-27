@@ -290,10 +290,24 @@ export function createApp(opts: AppOptions) {
     }),
   );
   api.post("/pipe-runs/:id/advance", wrap(async (req, res) => res.json(await bus.pipes.advance(String(req.params.id)))));
-  api.post("/pipe-runs/:id/approve", wrap(async (req, res) => res.json(await bus.pipes.approve(String(req.params.id)))));
+  api.post(
+    "/pipe-runs/:id/approve",
+    wrap(async (req, res) => res.json(await bus.pipes.approve(String(req.params.id), { comment: ((req.body ?? {}) as { comment?: string }).comment }))),
+  );
   api.post(
     "/pipe-runs/:id/reject",
-    wrap(async (req, res) => res.json(await bus.pipes.reject(String(req.params.id), ((req.body ?? {}) as { reason?: string }).reason))),
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { feedback?: string; reason?: string; targetStageId?: string };
+      res.json(await bus.pipes.reject(String(req.params.id), { feedback: b.feedback ?? b.reason, targetStageId: b.targetStageId || undefined, by: "human" }));
+    }),
+  );
+  // agent-triggered: a reviewer/tester reports findings and the run goes back to onRejectStageId
+  api.post(
+    "/pipe-runs/:id/stage-fail",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { reason?: string; targetStageId?: string };
+      res.json(await bus.pipes.stageFail(String(req.params.id), { reason: b.reason ?? "", targetStageId: b.targetStageId || undefined }));
+    }),
   );
 
   app.use("/api", api);

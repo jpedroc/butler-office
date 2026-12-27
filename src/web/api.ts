@@ -73,8 +73,8 @@ export const api = {
   pipeRuns: () => req<PipeRun[]>("GET", "/api/pipe-runs"),
   startPipe: (b: { pipeId: string; projectId: string; title?: string }) => req<PipeRun>("POST", "/api/pipe-runs", b),
   advancePipe: (id: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/advance"),
-  approvePipe: (id: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/approve"),
-  rejectPipe: (id: string, reason?: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/reject", { reason }),
+  approvePipe: (id: string, comment?: string) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/approve", { comment }),
+  rejectPipe: (id: string, b: { feedback: string; targetStageId?: string }) => req<PipeRun>("POST", "/api/pipe-runs/" + id + "/reject", b),
   discover: (b: { projectsDir: string; brainDir?: string }) => req<SetupResult>("POST", "/api/setup/discover", b),
   bootstrap: (b: { projectsDir: string; brainDir?: string; harness?: string }) => req<SetupResult>("POST", "/api/setup/bootstrap", b),
 };

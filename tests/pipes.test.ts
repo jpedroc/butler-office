@@ -29,7 +29,10 @@ describe("pipe templates", () => {
     const entrega = STARTER_PIPES.find((p) => p.id === "entrega-completa")!;
     expect(entrega.stages.map((s) => s.name)).toEqual(["Planejar", "Documentar", "Codar", "Testar", "Revisar", "Preparar implantação", "Implantar"]);
     expect(entrega.stages.map((s) => s.harness)).toEqual(["claude", "cursor", "codex", "nitro", "claude", "copilot", "copilot"]);
-    expect(entrega.stages.filter((s) => s.requiresApproval).map((s) => s.id)).toEqual(["implantar"]);
+    expect(entrega.stages.filter((s) => s.requiresApproval).map((s) => s.id)).toEqual(["planejar", "implantar"]);
+    expect(entrega.stages[0]!.approvalTiming).toBe("after"); // validate the plan before coding
+    expect(entrega.stages.find((s) => s.id === "testar")!.onRejectStageId).toBe("codar");
+    expect(entrega.stages.find((s) => s.id === "revisar")!.onRejectStageId).toBe("codar");
     const hotfix = STARTER_PIPES.find((p) => p.id === "hotfix-incidente")!;
     expect(hotfix.stages.map((s) => s.name)).toEqual(["Investigar", "Corrigir", "Testar", "Implantar"]);
 
@@ -48,8 +51,18 @@ describe("pipe runs", () => {
     expect(started.body.stages[0].status).toBe("running");
     await bus.pipes.settle();
 
+    // Planejar runs, then waits for the human to validate the plan
     let run = (await request(app).get("/api/pipe-runs/" + started.body.id).expect(200)).body;
+    expect(run).toMatchObject({ status: "waiting_approval", current: 0 });
+    expect(run.stages[0].finishedAt).toBeTruthy();
+    await request(app).post("/api/pipe-runs/" + run.id + "/approve").send({ comment: "Plano ok, incluir Pix" }).expect(200);
+    await bus.pipes.settle();
+
+    run = (await request(app).get("/api/pipe-runs/" + started.body.id).expect(200)).body;
     expect(run.status).toBe("waiting_approval");
+    expect(run.history[0]).toMatchObject({ kind: "comment", fromStageId: "planejar", toStageId: "documentar", feedback: "Plano ok, incluir Pix" });
+    const docSession = (await bus.findSession(run.stages[1].sessionId)).session;
+    expect(docSession.task).toContain("Plano ok, incluir Pix");
     expect(run.current).toBe(6);
     expect(run.stages.slice(0, 6).every((s: { status: string }) => s.status === "done")).toBe(true);
     expect(run.stages[6]).toMatchObject({ name: "Implantar", status: "waiting_approval" });
@@ -80,16 +93,17 @@ describe("pipe runs", () => {
     expect(run.stages[0]).toMatchObject({ status: "running", harness: "nitro" });
   });
 
-  it("rejecting the gate steps back and re-runs the previous stage", async () => {
+  it("rejecting the Implantar gate without a target steps back to the previous stage", async () => {
     const { app, bus } = createApp({ brainDir: await tempBrain(), simulate: true });
     const { body } = await request(app).post("/api/pipe-runs").send({ pipeId: "hotfix-incidente", projectId: P, title: "Erro no login" }).expect(201);
     await bus.pipes.settle();
     let run = await bus.pipes.getRun(body.id);
     expect(run).toMatchObject({ status: "waiting_approval", current: 3 });
 
-    const rejected = await request(app).post("/api/pipe-runs/" + body.id + "/reject").send({ reason: "faltou teste de regressão" }).expect(200);
+    const rejected = await request(app).post("/api/pipe-runs/" + body.id + "/reject").send({ feedback: "faltou teste de regressão" }).expect(200);
     expect(rejected.body.current).toBe(2);
-    expect(rejected.body.stages[3]).toMatchObject({ status: "rejected", outputSummary: "Rejeitada: faltou teste de regressão" });
+    expect(rejected.body.stages[3]).toMatchObject({ status: "pending" });
+    expect(rejected.body.history).toEqual([expect.objectContaining({ kind: "rollback", fromStageId: "implantar", toStageId: "testar", by: "human", feedback: "faltou teste de regressão" })]);
     await bus.pipes.settle();
     run = await bus.pipes.getRun(body.id);
     expect(run).toMatchObject({ status: "waiting_approval", current: 3 });
@@ -179,5 +193,97 @@ describe("custom pipes via API, MCP and Butler Chat", () => {
     expect(r2.created).toMatchObject({ kind: "pipe_run", item: { pipeId: "release-web", title: "landing nova" } });
     await request(app).post("/api/chat").send({ projectId: P, message: "rodar pipe inexistente" }).expect(400);
     await bus.pipes.settle();
+  });
+});
+
+describe("human feedback + targeted rollback", () => {
+  const toRevisar = async () => {
+    const { app, bus } = createApp({ brainDir: await tempBrain(), simulate: true, pipeAutoRun: false });
+    let run = await bus.pipes.start({ pipeId: "entrega-completa", projectId: P, title: "Checkout" });
+    for (let k = 0; k < 4; k++) run = await bus.pipes.advance(run.id);
+    expect(run.stages[run.current]!.id).toBe("revisar");
+    return { app, bus, run };
+  };
+
+  it("Revisar → Codar with feedback: intermediate stages reset, feedback reaches the new session, history records it", async () => {
+    const { app, bus, run } = await toRevisar();
+    await request(app).post("/api/pipe-runs/" + run.id + "/reject").send({ feedback: "x", targetStageId: "implantar" }).expect(400); // forward jumps are not allowed
+    const res = await request(app)
+      .post("/api/pipe-runs/" + run.id + "/reject")
+      .send({ feedback: "Faltou validar erro de pagamento", targetStageId: "codar" })
+      .expect(200);
+    const r = res.body;
+    expect(r.current).toBe(2);
+    expect(r.stages[2]).toMatchObject({ id: "codar", status: "running", attempts: 2 });
+    expect(r.stages.slice(3).map((s: { status: string }) => s.status)).toEqual(["pending", "pending", "pending", "pending"]);
+    expect(r.stages[3].sessionId).toBeUndefined();
+    expect(r.history.at(-1)).toMatchObject({ kind: "rollback", fromStageId: "revisar", toStageId: "codar", by: "human", feedback: "Faltou validar erro de pagamento" });
+    const session = (await bus.findSession(r.stages[2].sessionId)).session;
+    expect(session.task).toContain("Faltou validar erro de pagamento");
+    expect(session.harness).toBe("codex");
+
+    // redo the same stage with more feedback
+    const redo = await bus.pipes.reject(r.id, { feedback: "Cobrir também timeout do gateway", targetStageId: "codar" });
+    expect(redo.current).toBe(2);
+    expect(redo.stages[2]!.attempts).toBe(3);
+    expect((await bus.findSession(redo.stages[2]!.sessionId!)).session.task).toContain("Cobrir também timeout do gateway");
+  });
+
+  it("human can jump from Implantar straight back to Planejar", async () => {
+    const { bus } = createApp({ brainDir: await tempBrain(), simulate: true });
+    let run = await bus.pipes.start({ pipeId: "entrega-completa", projectId: P, title: "Escopo" });
+    await bus.pipes.settle();
+    await bus.pipes.approve(run.id);
+    await bus.pipes.settle();
+    run = await bus.pipes.getRun(run.id);
+    expect(run.stages[run.current]!.id).toBe("implantar");
+    run = await bus.pipes.reject(run.id, { feedback: "Escopo mudou: só cartão nesta versão", targetStageId: "planejar" });
+    expect(run.current).toBe(0);
+    expect(run.stages.slice(1).every((s) => s.status === "pending")).toBe(true);
+    await bus.pipes.settle();
+    run = await bus.pipes.getRun(run.id);
+    expect(run).toMatchObject({ status: "waiting_approval", current: 0 }); // new plan waits for validation again
+    expect(run.stages[0]!.attempts).toBe(2);
+  });
+
+  it("agent-triggered rejection from Revisar goes to onRejectStageId (Codar) and respects maxAutoLoops", async () => {
+    const { app, bus, run } = await toRevisar();
+    const fail = await request(app).post("/api/pipe-runs/" + run.id + "/stage-fail").send({ reason: "SQL injection em /pedidos" }).expect(200);
+    expect(fail.body.stages[fail.body.current].id).toBe("codar");
+    expect(fail.body.history.at(-1)).toMatchObject({ fromStageId: "revisar", toStageId: "codar", by: "agent", feedback: "SQL injection em /pedidos" });
+    expect((await bus.findSession(fail.body.stages[2].sessionId)).session.task).toContain("SQL injection em /pedidos");
+    await request(app).post("/api/pipe-runs/" + run.id + "/stage-fail").send({}).expect(400); // reason is required
+
+    // loops 2 and 3 (one via MCP), then the 4th exceeds the default limit of 3
+    for (let loop = 2; loop <= 4; loop++) {
+      await bus.pipes.advance(run.id); // codar → testar
+      await bus.pipes.advance(run.id); // testar → revisar
+      if (loop === 3) {
+        const m = await mcp(app, "reject_pipe_stage", { runId: run.id, reason: "Ainda sem teste de pagamento recusado" });
+        expect(m.body.result.isError).toBe(false);
+      } else {
+        await bus.pipes.stageFail(run.id, { reason: "achado " + loop });
+      }
+    }
+    const paused = await bus.pipes.getRun(run.id);
+    expect(paused).toMatchObject({ status: "waiting_approval", autoLoops: 4, maxAutoLoops: 3 });
+    expect(paused.stages[paused.current]).toMatchObject({ id: "revisar", status: "waiting_approval", guardPaused: true });
+    expect(paused.warning).toContain("Limite de 3 voltas automáticas");
+    expect(paused.history.filter((h) => h.by === "agent")).toHaveLength(3);
+
+    // a human decides: approve as is → continues to Preparar implantação
+    const go = await bus.pipes.approve(run.id, { comment: "Aceito o risco, ticket aberto" });
+    expect(go.stages[go.current]!.id).toBe("preparar-implantacao");
+    expect(go.warning).toBeUndefined();
+    expect(go.autoLoops).toBe(0);
+  });
+
+  it("Testar without explicit target returns to Codar by default", async () => {
+    const { bus } = createApp({ brainDir: await tempBrain(), simulate: true, pipeAutoRun: false });
+    let run = await bus.pipes.start({ pipeId: "entrega-completa", projectId: P });
+    for (let k = 0; k < 3; k++) run = await bus.pipes.advance(run.id);
+    expect(run.stages[run.current]!.id).toBe("testar");
+    run = await bus.pipes.reject(run.id, { feedback: "Crash no Android 10" });
+    expect(run.stages[run.current]!.id).toBe("codar");
   });
 });

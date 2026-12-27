@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { PipeRun, PipeRunStage, PipeStage, PipeTemplate } from "../shared/types.js";
+import type { PipeHistoryEntry, PipeRun, PipeRunStage, PipeStage, PipeTemplate, Session } from "../shared/types.js";
 import type { OfficeBus } from "./bus.js";
 import { JsonDirStore, NotFoundError, slugify, ValidationError } from "./store.js";
 
+export const DEFAULT_MAX_AUTO_LOOPS = 3;
 const now = () => new Date().toISOString();
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 8);
 const norm = (s: string) =>
@@ -21,6 +22,8 @@ export interface PipeStageInput {
   capability?: string;
   requiresApproval?: boolean;
   instructions?: string;
+  approvalTiming?: "before" | "after";
+  onRejectStageId?: string;
 }
 
 export interface CreatePipeInput {
@@ -59,6 +62,8 @@ export class PipeService {
         capability: s.capability || undefined,
         requiresApproval: s.requiresApproval === true,
         instructions: s.instructions ?? "",
+        approvalTiming: s.requiresApproval === true ? (s.approvalTiming === "after" ? "after" : "before") : undefined,
+        onRejectStageId: s.onRejectStageId || undefined,
       })),
       enabled: r.enabled ?? true,
     }));
@@ -89,7 +94,18 @@ export class PipeService {
       let id = slugify(s.id || sname) || "etapa-" + (i + 1);
       while (used.has(id)) id += "-" + (i + 1);
       used.add(id);
-      return { id, name: sname, harness, capability: s.capability?.trim() || undefined, requiresApproval: s.requiresApproval === true, instructions: s.instructions?.trim() ?? "" };
+      const onReject = s.onRejectStageId?.trim() ? slugify(s.onRejectStageId) : undefined;
+      if (onReject && !used.has(onReject)) throw new ValidationError("onRejectStageId de " + sname + " precisa apontar para esta etapa ou uma anterior");
+      return {
+        id,
+        name: sname,
+        harness,
+        capability: s.capability?.trim() || undefined,
+        requiresApproval: s.requiresApproval === true,
+        approvalTiming: s.requiresApproval === true ? (s.approvalTiming === "after" ? "after" : "before") : undefined,
+        onRejectStageId: onReject,
+        instructions: s.instructions?.trim() ?? "",
+      };
     });
     await this.bus.checkSecrets(name + " " + stages.map((s) => s.instructions).join(" "));
     return this.templates.create({ id: input.id, name, description: input.description?.trim() ?? "", stages, enabled: true });
@@ -178,7 +194,24 @@ export class PipeService {
     }
   }
 
-  async start(input: { pipeId: string; projectId: string; title?: string; autoRun?: boolean }): Promise<PipeRun> {
+  private newRunStages(tpl: PipeTemplate): PipeRunStage[] {
+    return tpl.stages.map((s) => ({
+      id: s.id,
+      name: s.name,
+      preferredHarness: s.harness ?? "auto",
+      capability: s.capability,
+      requiresApproval: s.requiresApproval,
+      approvalTiming: s.requiresApproval ? s.approvalTiming ?? "before" : undefined,
+      onRejectStageId: s.onRejectStageId,
+      instructions: s.instructions,
+      status: "pending",
+      harness: this.planStage({ harness: s.harness, capability: s.capability }).harness,
+      attempts: 0,
+      notes: [],
+    }));
+  }
+
+  async start(input: { pipeId: string; projectId: string; title?: string; autoRun?: boolean; maxAutoLoops?: number }): Promise<PipeRun> {
     const tpl = await this.templates.get(input.pipeId);
     const project = await this.bus.projects.get(input.projectId);
     const title = input.title?.trim() || tpl.name;
@@ -191,18 +224,11 @@ export class PipeService {
       title,
       status: "running",
       current: 0,
-      stages: tpl.stages.map((s) => ({
-        id: s.id,
-        name: s.name,
-        preferredHarness: s.harness ?? "auto",
-        capability: s.capability,
-        requiresApproval: s.requiresApproval,
-        instructions: s.instructions,
-        status: "pending",
-        harness: this.planStage({ harness: s.harness, capability: s.capability }).harness,
-        attempts: 0,
-      })),
+      stages: this.newRunStages(tpl),
       log: ["▶ pipe " + tpl.name + " iniciado em " + project.name + ": " + title],
+      history: [],
+      maxAutoLoops: Math.max(0, Math.floor(input.maxAutoLoops ?? DEFAULT_MAX_AUTO_LOOPS)),
+      autoLoops: 0,
       createdAt: now(),
       updatedAt: now(),
     };
@@ -217,8 +243,22 @@ export class PipeService {
     });
   }
 
-  private prompt(run: PipeRun, st: PipeRunStage): string {
-    return "[Pipe " + run.pipeName + " · " + run.title + "] " + st.name + (st.instructions ? ": " + st.instructions : "");
+  /** Delegated prompt: stage instructions + the latest feedback injected for it. */
+  stagePrompt(run: PipeRun, st: PipeRunStage): string {
+    const notes = (st.notes ?? []).slice(-3);
+    return (
+      "[Pipe " + run.pipeName + " · " + run.title + "] " + st.name + (st.instructions ? ": " + st.instructions : "") +
+      (notes.length ? "\nFeedback a considerar:\n" + notes.map((n) => "- " + n).join("\n") : "")
+    );
+  }
+
+  private resetStage(st: PipeRunStage) {
+    st.status = "pending";
+    st.sessionId = undefined;
+    st.startedAt = undefined;
+    st.finishedAt = undefined;
+    st.outputSummary = undefined;
+    st.guardPaused = undefined;
   }
 
   /** Starts stage i (or parks it at its human gate). Must run inside withRun. */
@@ -231,7 +271,8 @@ export class PipeService {
       return;
     }
     run.current = i;
-    if (st.requiresApproval && !o.approved) {
+    st.guardPaused = undefined;
+    if (st.requiresApproval && (st.approvalTiming ?? "before") === "before" && !o.approved) {
       st.status = "waiting_approval";
       st.sessionId = undefined;
       run.status = "waiting_approval";
@@ -241,7 +282,7 @@ export class PipeService {
     const plan = this.planStage(st);
     const res = await this.bus.delegate({
       projectId: run.projectId,
-      prompt: this.prompt(run, st),
+      prompt: this.stagePrompt(run, st),
       capabilities: plan.capabilities,
       harness: plan.harness,
       focus: stageFocus(st.name),
@@ -271,7 +312,7 @@ export class PipeService {
     if (o.execute) this.track(run.id, i, res.session.id, done);
   }
 
-  private track(runId: string, i: number, sessionId: string, done: Promise<import("../shared/types.js").Session>) {
+  private track(runId: string, i: number, sessionId: string, done: Promise<Session>) {
     const p = done
       .then((session) => this.onFinished(runId, i, sessionId, session.status === "error" ? "error" : "done", session.log))
       .catch((e: Error) => this.onFinished(runId, i, sessionId, "error", ["❌ " + e.message]))
@@ -292,6 +333,13 @@ export class PipeService {
         run.log.push("❌ " + st.name + " falhou — use Avançar para tentar de novo");
         return;
       }
+      if (st.requiresApproval && st.approvalTiming === "after") {
+        // the stage produced its output (e.g. the plan): a human validates it before moving on
+        st.status = "waiting_approval";
+        run.status = "waiting_approval";
+        run.log.push("🔒 " + st.name + " pronta — aguardando sua validação");
+        return;
+      }
       st.status = "done";
       run.log.push("✅ " + st.name + " concluída");
       await this.launch(run, i + 1, { approved: false, execute: true });
@@ -308,6 +356,16 @@ export class PipeService {
     }
   }
 
+  private async completeAndNext(run: PipeRun, i: number, summary: string, execute: boolean) {
+    const st = run.stages[i]!;
+    await this.stopSession(st.sessionId);
+    st.status = "done";
+    st.guardPaused = undefined;
+    st.finishedAt = now();
+    st.outputSummary = st.outputSummary ?? summary;
+    await this.launch(run, i + 1, { approved: false, execute });
+  }
+
   /** Finishes the current stage (if running) and starts the next one. */
   async advance(runId: string, opts: { autoRun?: boolean } = {}): Promise<PipeRun> {
     const execute = opts.autoRun ?? this.opts.autoRun ?? true;
@@ -317,12 +375,8 @@ export class PipeService {
       const st = run.stages[i]!;
       if (st.status === "waiting_approval") throw new ValidationError("Etapa " + st.name + " aguarda aprovação humana — use Aprovar e continuar");
       if (st.status === "running") {
-        await this.stopSession(st.sessionId);
-        st.status = "done";
-        st.finishedAt = now();
-        st.outputSummary = st.outputSummary ?? "Avançada manualmente";
         run.log.push("⏭ " + st.name + " avançada manualmente");
-        await this.launch(run, i + 1, { approved: false, execute });
+        await this.completeAndNext(run, i, "Avançada manualmente", execute);
       } else {
         await this.launch(run, i, { approved: false, execute });
       }
@@ -330,15 +384,29 @@ export class PipeService {
     });
   }
 
-  /** Human approval of the gated stage: runs it and continues the pipe. */
-  async approve(runId: string, opts: { autoRun?: boolean } = {}): Promise<PipeRun> {
+  /** Human approval of the waiting stage (optional comment goes to the next stage as context). */
+  async approve(runId: string, opts: { autoRun?: boolean; comment?: string } = {}): Promise<PipeRun> {
     const execute = opts.autoRun ?? this.opts.autoRun ?? true;
+    const comment = opts.comment?.trim();
+    if (comment) await this.bus.checkSecrets(comment);
     return this.withRun(runId, async (run) => {
       const i = run.current;
       const st = run.stages[i];
       if (!st || st.status !== "waiting_approval") throw new ValidationError("Nenhuma etapa aguardando aprovação");
-      run.log.push("✅ " + st.name + " aprovada por humano");
-      if (st.sessionId) {
+      run.log.push("✅ " + st.name + " aprovada por humano" + (comment ? ": " + comment : ""));
+      run.warning = undefined;
+      run.autoLoops = 0;
+      const next = run.stages[i + 1];
+      const validatesOutput = st.guardPaused || (st.approvalTiming === "after" && !!st.finishedAt);
+      if (comment) {
+        // context for whoever runs next (or for this stage when it is about to run)
+        const target = validatesOutput ? next ?? st : st;
+        target.notes = [...(target.notes ?? []), "Comentário na aprovação de " + st.name + ": " + comment];
+        run.history.push({ kind: "comment", fromStageId: st.id, toStageId: target.id, by: "human", feedback: comment, at: now() });
+      }
+      if (validatesOutput) {
+        await this.completeAndNext(run, i, "Aprovada", execute);
+      } else if (st.sessionId) {
         const { done, session } = await this.bus.approve(st.sessionId);
         st.status = "running";
         st.startedAt = now();
@@ -351,29 +419,70 @@ export class PipeService {
     });
   }
 
-  /** Rejects the current stage and steps back to the previous one (re-running it). */
-  async reject(runId: string, reason?: string, opts: { autoRun?: boolean } = {}): Promise<PipeRun> {
+  /**
+   * Sends the run back with feedback. targetStageId may be the current stage (redo),
+   * any earlier stage, or omitted (stage.onRejectStageId, else the previous stage).
+   * by "agent" counts towards maxAutoLoops; past the limit the run pauses for a human.
+   */
+  async reject(
+    runId: string,
+    input: { feedback?: string; targetStageId?: string; by?: "human" | "agent" } = {},
+    opts: { autoRun?: boolean } = {},
+  ): Promise<PipeRun> {
     const execute = opts.autoRun ?? this.opts.autoRun ?? true;
+    const by = input.by ?? "human";
+    const feedback = input.feedback?.trim() ?? "";
+    if (by === "agent" && !feedback) throw new ValidationError("reason é obrigatório: diga o que precisa ser ajustado");
+    if (feedback) await this.bus.checkSecrets(feedback);
     return this.withRun(runId, async (run) => {
       if (run.status === "done") throw new ValidationError("Pipe já concluído");
       const i = run.current;
       const st = run.stages[i]!;
       if (st.status === "pending" || st.status === "done") throw new ValidationError("Nada para rejeitar nesta etapa");
-      await this.stopSession(st.sessionId);
-      st.status = "rejected";
-      st.finishedAt = now();
-      st.outputSummary = "Rejeitada" + (reason?.trim() ? ": " + reason.trim() : "");
-      run.log.push("↩️ " + st.name + " rejeitada" + (reason?.trim() ? " (" + reason.trim() + ")" : ""));
-      if (i === 0) {
-        run.status = "rejected";
-        return structuredClone(run);
+      let t: number;
+      if (input.targetStageId) {
+        t = run.stages.findIndex((s) => s.id === input.targetStageId);
+        if (t < 0) throw new ValidationError("Etapa de destino desconhecida: " + input.targetStageId);
+        if (t > i) throw new ValidationError("O destino precisa ser esta etapa ou uma anterior");
+      } else {
+        const byRule = st.onRejectStageId ? run.stages.findIndex((s) => s.id === st.onRejectStageId) : -1;
+        t = byRule >= 0 && byRule <= i ? byRule : Math.max(0, i - 1);
       }
-      const prev = run.stages[i - 1]!;
-      prev.status = "pending";
-      run.log.push("⏪ voltando para " + prev.name);
-      await this.launch(run, i - 1, { approved: false, execute });
+      const target = run.stages[t]!;
+
+      if (by === "agent") {
+        run.autoLoops += 1;
+        if (run.autoLoops > run.maxAutoLoops) {
+          await this.stopSession(st.sessionId);
+          st.status = "waiting_approval";
+          st.guardPaused = true;
+          st.outputSummary = "Problemas: " + feedback.slice(0, 160);
+          run.status = "waiting_approval";
+          run.warning =
+            "⚠️ Limite de " + run.maxAutoLoops + " voltas automáticas atingido em " + st.name + ". Decida: aprovar assim mesmo ou pedir ajuste com feedback.";
+          run.log.push(run.warning);
+          return structuredClone(run);
+        }
+      } else {
+        run.autoLoops = 0;
+        run.warning = undefined;
+      }
+
+      await this.stopSession(st.sessionId);
+      for (let k = t; k < run.stages.length; k++) if (k > t) this.resetStage(run.stages[k]!);
+      if (feedback) target.notes = [...(target.notes ?? []), "Ajuste pedido em " + st.name + " (" + (by === "human" ? "humano" : "agente") + "): " + feedback];
+      run.history.push({ kind: "rollback", fromStageId: st.id, toStageId: target.id, by, feedback, at: now() });
+      run.log.push("↩️ " + st.name + " → " + target.name + (feedback ? ": " + feedback : "") + (by === "agent" ? " (agente)" : ""));
+      this.resetStage(target);
+      // a human chose where to go: that choice also counts as approval to run a "before" gate (except deploy-like redo of the same gate)
+      await this.launch(run, t, { approved: by === "human" && t !== i, execute });
       return structuredClone(run);
     });
+  }
+
+  /** Agent-reported failure (e.g. Revisar/Testar found issues): routes to onRejectStageId with the findings. */
+  stageFail(runId: string, input: { reason: string; targetStageId?: string }, opts: { autoRun?: boolean } = {}): Promise<PipeRun> {
+    return this.reject(runId, { feedback: input.reason, targetStageId: input.targetStageId, by: "agent" }, opts);
   }
 
   /* ------------------------- Butler Chat ------------------------- */
@@ -433,11 +542,27 @@ export class PipeService {
     if (existsSync(this.runsFile)) return;
     const projects = new Set((await this.bus.projects.list()).map((p) => p.id));
     const tpls = new Set((await this.list()).map((t) => t.id));
-    const seed = async (pipeId: string, projectId: string, title: string, summaries: string[], age: number) => {
+    const seed = async (
+      pipeId: string,
+      projectId: string,
+      title: string,
+      summaries: string[],
+      age: number,
+      extra: { history?: Array<Omit<PipeHistoryEntry, "at"> & { ago: number }>; attempts?: Record<string, number>; notes?: Record<string, string[]> } = {},
+    ) => {
       if (!projects.has(projectId) || !tpls.has(pipeId)) return;
       const tpl = await this.templates.get(pipeId);
       const t0 = Date.now() - age * 60_000;
       const at = (m: number) => new Date(t0 + m * 60_000).toISOString();
+      const stages = this.newRunStages(tpl).map((s, i) => ({
+        ...s,
+        status: (i < summaries.length ? "done" : "pending") as PipeRunStage["status"],
+        startedAt: i < summaries.length ? at(i * 9) : undefined,
+        finishedAt: i < summaries.length ? at(i * 9 + 7) : undefined,
+        outputSummary: summaries[i],
+        attempts: i < summaries.length ? extra.attempts?.[s.id] ?? 1 : extra.attempts?.[s.id] ?? 0,
+        notes: extra.notes?.[s.id] ?? [],
+      }));
       const run: PipeRun = {
         id: shortId(),
         pipeId,
@@ -446,21 +571,11 @@ export class PipeService {
         title,
         status: "running",
         current: 0,
-        stages: tpl.stages.map((s, i) => ({
-          id: s.id,
-          name: s.name,
-          preferredHarness: s.harness ?? "auto",
-          capability: s.capability,
-          requiresApproval: s.requiresApproval,
-          instructions: s.instructions,
-          status: i < summaries.length ? "done" : "pending",
-          harness: this.planStage({ harness: s.harness, capability: s.capability }).harness,
-          startedAt: i < summaries.length ? at(i * 9) : undefined,
-          finishedAt: i < summaries.length ? at(i * 9 + 7) : undefined,
-          outputSummary: summaries[i],
-          attempts: i < summaries.length ? 1 : 0,
-        })),
+        stages,
         log: ["▶ pipe " + tpl.name + " iniciado: " + title, ...summaries.map((_, i) => "✅ " + tpl.stages[i]!.name + " concluída")],
+        history: (extra.history ?? []).map(({ ago, ...h }) => ({ ...h, at: new Date(Date.now() - ago * 60_000).toISOString() })),
+        maxAutoLoops: DEFAULT_MAX_AUTO_LOOPS,
+        autoLoops: (extra.history ?? []).filter((h) => h.by === "agent").length,
         createdAt: at(0),
         updatedAt: at(summaries.length * 9),
       };
@@ -486,11 +601,31 @@ export class PipeService {
       "Retry com backoff + mensagem amigável ao usuário",
       "Formulário validado no emulador e regressão ok",
     ], 40);
-    await seed("entrega-completa", "app-delivery-demo", "Checkout mobile v2", [
-      "Plano em 4 passos: carrinho, frete, pagamento, confirmação",
-      "Fluxo do checkout documentado com critérios de aceite",
-      "Telas e endpoint POST /pedidos implementados",
-      "Smoke test do checkout passou no emulador Android",
-    ], 45);
+    await seed(
+      "entrega-completa",
+      "app-delivery-demo",
+      "Checkout mobile v2",
+      [
+        "Plano em 4 passos: carrinho, frete, pagamento, confirmação (validado por você)",
+        "Fluxo do checkout documentado com critérios de aceite",
+        "Telas, endpoint POST /pedidos e tratamento de pagamento recusado",
+        "Smoke test do checkout passou no emulador Android",
+      ],
+      70,
+      {
+        attempts: { codar: 3, testar: 2 },
+        notes: {
+          codar: [
+            "Ajuste pedido em Testar (agente): botão Pagar some no Android 10 com teclado aberto",
+            "Ajuste pedido em Revisar (humano): Faltou validar erro de pagamento recusado",
+          ],
+        },
+        history: [
+          { kind: "comment", fromStageId: "planejar", toStageId: "documentar", by: "human", feedback: "Plano ok — incluir Pix como forma de pagamento", ago: 62 },
+          { kind: "rollback", fromStageId: "testar", toStageId: "codar", by: "agent", feedback: "Botão Pagar some no Android 10 com teclado aberto", ago: 41 },
+          { kind: "rollback", fromStageId: "revisar", toStageId: "codar", by: "human", feedback: "Faltou validar erro de pagamento recusado", ago: 22 },
+        ],
+      },
+    );
   }
 }

@@ -94,6 +94,10 @@ export interface PipeStage {
   requiresApproval: boolean;
   /** Short summary of what the stage does. */
   instructions: string;
+  /** "before" (default): approve to run the stage (e.g. deploy). "after": the stage runs, then waits for you to validate its output (e.g. the plan). */
+  approvalTiming?: "before" | "after";
+  /** Where a failed review/test sends the run back (e.g. "codar"). Default: previous stage. */
+  onRejectStageId?: string;
 }
 
 export interface PipeTemplate {
@@ -122,6 +126,21 @@ export interface PipeRunStage {
   finishedAt?: string;
   outputSummary?: string;
   attempts: number;
+  approvalTiming?: "before" | "after";
+  onRejectStageId?: string;
+  /** Feedback/comments injected into this stage's next delegated prompt. */
+  notes?: string[];
+  /** Paused by the auto-loop guard: approving accepts the stage as is. */
+  guardPaused?: boolean;
+}
+
+export interface PipeHistoryEntry {
+  kind: "rollback" | "comment";
+  fromStageId: string;
+  toStageId: string;
+  by: "human" | "agent";
+  feedback: string;
+  at: string;
 }
 
 export interface PipeRun {
@@ -135,6 +154,13 @@ export interface PipeRun {
   current: number;
   stages: PipeRunStage[];
   log: string[];
+  /** Rollbacks and feedback (human or agent). */
+  history: PipeHistoryEntry[];
+  /** Agent-triggered rollbacks allowed before pausing for a human (default 3). */
+  maxAutoLoops: number;
+  autoLoops: number;
+  /** Visible warning (e.g. auto-loop limit reached). */
+  warning?: string;
   createdAt: string;
   updatedAt: string;
 }

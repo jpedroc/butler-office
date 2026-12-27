@@ -67,6 +67,10 @@ const shots = [
     await page.locator(".run-chip", { hasText: "Checkout mobile v2" }).click();
     await page.locator(".track-step.running").first().waitFor();
     await page.locator(".tpl").first().waitFor();
+    await page.locator(".run-history li").first().waitFor();
+    await page.getByLabel("Feedback / comentário para o agente").fill("Faltou tratar timeout do gateway de pagamento no checkout");
+    const target = await page.getByLabel("Destino ao pedir ajuste").inputValue();
+    if (target !== "codar") throw new Error("destino esperado codar, veio " + target);
     await page.getByRole("button", { name: "+ Novo pipe" }).last().click();
     await page.getByPlaceholder("Nome do pipe").fill("Release Web");
     await page.getByRole("button", { name: "+ Etapa" }).click();
