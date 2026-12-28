@@ -626,6 +626,12 @@ export class OfficeBus {
     if (piped) return { reply: piped.reply, created: piped.created ?? (piped.run ? { kind: "pipe_run", item: piped.run } : undefined) };
     const created = await this.handleCreateCommand(msg);
     if (created) return created;
+    if (!input.projectId) {
+      return {
+        reply:
+          "Nenhum projeto cadastrado ainda para delegar tarefas. Cadastre um projeto em Projetos & Conectores, use a aba Frentes & Mordomo para conversar, ou mande comandos globais como 'criar skill ...' ou 'plugar opencode'.",
+      };
+    }
     const project = await this.projects.get(input.projectId);
     if (/^(status|quem est[aá]|resumo)/i.test(msg)) {
       const active = project.sessions.filter((s) => s.status === "running" || s.status === "waiting");

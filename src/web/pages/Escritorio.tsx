@@ -53,11 +53,11 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
 
   const sendChat = async () => {
     const msg = chat.trim();
-    if (!msg || !chatProject) return;
+    if (!msg) return;
     setChat("");
     setChatLog((l) => [...l, { who: "voce", text: msg }]);
     try {
-      const r = await api.chat({ projectId: chatProject.id, message: msg });
+      const r = await api.chat({ projectId: chatProject?.id ?? "", message: msg });
       setChatLog((l) => [...l, { who: "mordomo", text: r.reply }]);
       refresh();
     } catch (e) {
