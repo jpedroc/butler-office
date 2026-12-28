@@ -11,7 +11,7 @@ import type {
   Workfront,
   WorkfrontBoard,
 } from "../shared/types";
-import type { Agent, FileConflict, Gate, Hook, InboxItem, PipeRun, PipeTemplate, Project, Session, SessionDiff, Skill, UsageMetrics } from "../shared/types";
+import type { Agent, FileConflict, Gate, Hook, InboxItem, PipeRun, PipeTemplate, Project, Session, SessionDiff, SessionHistory, Skill, UsageMetrics } from "../shared/types";
 
 export type ConnectorView = ConnectorInfo & { health: HealthStatus };
 
@@ -81,6 +81,8 @@ export const api = {
   handoff: (b: { sessionId: string; toHarness: string; note?: string }) => req<{ session: Session }>("POST", "/api/handoff", b),
   approve: (id: string) => req<Session>("POST", "/api/sessions/" + id + "/approve"),
   stop: (id: string) => req<Session>("POST", "/api/sessions/" + id + "/stop"),
+  sessionHistory: (origin: "butler" | "existing", harness: string, id: string) =>
+    req<SessionHistory>("GET", "/api/history/" + encodeURIComponent(origin) + "/" + encodeURIComponent(harness) + "/" + encodeURIComponent(id)),
   chat: (b: { projectId: string; message: string }) => req<{ reply: string; session?: Session }>("POST", "/api/chat", b),
   agents: () => req<Agent[]>("GET", "/api/agents"),
   createAgent: (b: Partial<Agent>) => req<Agent>("POST", "/api/agents", b),

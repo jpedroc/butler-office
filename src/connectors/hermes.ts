@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { CliHarnessConnector } from "./base.js";
+import type { SessionHistory, SessionMessage } from "../shared/types.js";
 import { existing, type ConnectorDiscovery, type SessionProvider } from "./discovery.js";
 
 /**
@@ -164,3 +165,147 @@ export const createHermesConnector = (simulate?: boolean, opts: HermesOptions = 
     discovery: hermesDiscovery(opts),
     simulate,
   });
+
+export const HERMES_EXPORT_TIMEOUT_MS = 20_000;
+
+/** Strict ID check: rejects flags (-...), path traversal (../), slashes, spaces. */
+export function isValidHermesSessionId(id: string): boolean {
+  return HERMES_ID.test(id) && !id.includes("..");
+}
+
+function epochOrIso(v: unknown): string | undefined {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+    const ms = v > 1e12 ? v : v * 1000;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  }
+  if (typeof v === "string" && v.trim()) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return epochOrIso(n);
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+  }
+  return undefined;
+}
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\b(sk-[A-Za-z0-9_-]{16,}|nvapi-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/g, "[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]{16,}/gi, "$1[REDACTED]");
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && "text" in part && typeof (part as { text?: unknown }).text === "string") {
+          return (part as { text: string }).text;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+  }
+  return "";
+}
+
+/** Parses stdout of `hermes sessions export --format jsonl --redact --session-id <id> -` into SessionHistory. */
+export function parseHermesExportJsonl(jsonl: string, expectedId?: string): SessionHistory | null {
+  let chosen: Record<string, unknown> | null = null;
+  for (const raw of String(jsonl ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith("{")) continue;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (!chosen) chosen = obj;
+    if (expectedId && obj.id === expectedId) {
+      chosen = obj;
+      break;
+    }
+  }
+  if (!chosen) return null;
+  const id = typeof chosen.id === "string" && chosen.id ? chosen.id : expectedId ?? "hermes";
+  const title = typeof chosen.title === "string" && chosen.title.trim() ? chosen.title.trim() : undefined;
+  const startedAt = epochOrIso(chosen.started_at);
+  const lastActivityAt = epochOrIso(chosen.last_activity_at) ?? epochOrIso(chosen.ended_at) ?? startedAt;
+  const rawMessages = Array.isArray(chosen.messages) ? chosen.messages : [];
+  const messages: SessionMessage[] = [];
+  for (const item of rawMessages) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const rawRole = String(rec.role ?? "").toLowerCase();
+    if (rawRole !== "user" && rawRole !== "assistant") continue;
+    const text = redactSecrets(extractMessageText(rec.content));
+    if (!text) continue;
+    const at = epochOrIso(rec.timestamp ?? rec.created_at ?? rec.at);
+    messages.push({ role: rawRole, text, ...(at ? { at } : {}) });
+  }
+  return {
+    id,
+    harness: "hermes",
+    origin: "existing",
+    ...(title ? { title } : {}),
+    ...(startedAt ? { startedAt } : {}),
+    ...(lastActivityAt ? { lastActivityAt } : {}),
+    messages,
+    source: "hermes sessions export --redact",
+    ...(messages.length === 0 ? { note: "Sessão encontrada no Hermes, mas sem mensagens de usuário/assistente registradas." } : {}),
+  };
+}
+
+/** Strictly read-only: exports one Hermes session to stdout with --redact, never mutates state.db. */
+export async function readHermesSessionHistory(sessionId: string, opts: HermesOptions = {}): Promise<SessionHistory> {
+  if (!isValidHermesSessionId(sessionId)) {
+    throw new Error("ID de sessão Hermes inválido");
+  }
+  const cli = opts.cliCommand || "hermes";
+  if (path.isAbsolute(cli) && !existsSync(cli)) {
+    return {
+      id: sessionId,
+      harness: "hermes",
+      origin: "existing",
+      messages: [],
+      source: "hermes-missing",
+      note: "Hermes CLI não encontrado nesta máquina para ler o histórico.",
+    };
+  }
+  let out: string;
+  try {
+    out = await runNoShell(
+      cli,
+      ["sessions", "export", "--format", "jsonl", "--redact", "--session-id", sessionId, "-"],
+      { timeoutMs: opts.listTimeoutMs ?? HERMES_EXPORT_TIMEOUT_MS, maxBytes: 8 * 1024 * 1024 },
+    );
+  } catch (e) {
+    if ((e as { code?: string }).code === "ENOENT") {
+      return {
+        id: sessionId,
+        harness: "hermes",
+        origin: "existing",
+        messages: [],
+        source: "hermes-missing",
+        note: "Hermes CLI não instalado/encontrado no PATH.",
+      };
+    }
+    throw new Error("hermes sessions export falhou: " + (e as Error).message);
+  }
+  const parsed = parseHermesExportJsonl(out, sessionId);
+  if (!parsed) {
+    return {
+      id: sessionId,
+      harness: "hermes",
+      origin: "existing",
+      messages: [],
+      source: "hermes sessions export --redact",
+      note: "Sessão não encontrada no banco local do Hermes.",
+    };
+  }
+  return parsed;
+}

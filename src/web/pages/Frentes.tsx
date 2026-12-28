@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ButlerChatReply, ButlerStatus, DiscoveredSession, HarnessDiscoveryReport, OfficeStatus, WorkfrontBoard } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { SessionHistoryModal, type HistoryTarget } from "../components/SessionHistoryModal";
 import { Card } from "../ui";
 
 interface Props {
@@ -37,6 +38,7 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
   const [pendingQ, setPendingQ] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: "", repos: "" });
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -115,11 +117,20 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
           <div className={"activity " + s.activityState}>{activityText(s)}</div>
           {extra}
         </div>
-        {s.resumeCommand && (
-          <code className="resume-cmd" title="Comando para VOCÊ retomar no terminal — o Butler não executa">
-            {s.resumeCommand.length > 34 ? s.resumeCommand.slice(0, 34) + "…" : s.resumeCommand}
-          </code>
-        )}
+        <div className="wf-session-actions">
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => setHistoryTarget({ origin: s.origin, harness: s.harness, id: s.id, title: s.title })}
+          >
+            💬 Ver histórico
+          </button>
+          {s.resumeCommand && (
+            <code className="resume-cmd" title="Comando para VOCÊ retomar no terminal — o Butler não executa">
+              {s.resumeCommand.length > 34 ? s.resumeCommand.slice(0, 34) + "…" : s.resumeCommand}
+            </code>
+          )}
+        </div>
       </li>
     );
   };
@@ -376,6 +387,7 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
           </ul>
         </Card>
       </div>
+      <SessionHistoryModal target={historyTarget} connectors={connectors} onClose={() => setHistoryTarget(null)} />
     </div>
   );
 }

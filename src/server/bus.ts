@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ConnectorRegistry, RouteDecision } from "../connectors/registry.js";
 import type { CanonicalHook, HookSyncResult } from "../connectors/hooks.js";
-import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type Skill } from "../shared/types.js";
+import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type SessionHistory, type SessionMessage, type Skill } from "../shared/types.js";
 import { appendLine, ConflictError, JsonDirStore, NotFoundError, ProjectStore, SkillStore, ValidationError } from "./store.js";
 import {
   CONNECTOR_PRESETS,
@@ -296,6 +296,7 @@ export class OfficeBus {
         status: waiting ? "waiting" : "running",
         desk,
         startedAt: now(),
+        messages: [{ role: "user", text: req.prompt.trim(), at: now() }],
         routeReason: decision.reason,
         assignedPort: alloc.assignedPort,
         // demo/simulation: plausible file metadata so conflicts and diffs work out of the box
@@ -346,9 +347,15 @@ export class OfficeBus {
     const hookLines = await this.fireHooks(result.ok ? "stop" : "postToolUseFailure", connector.id);
     const lines = [...result.log, ...hookLines];
     await appendLine(this.sessionLog(session.id), lines.join("\n"));
-    return this.patchSession(session.projectId, session.id, (s) =>
-      s.status === "running" ? { status: result.ok ? "done" : "error", finishedAt: now(), log: [...s.log, ...lines] } : { log: [...s.log, ...lines] },
-    );
+    const finishedAt = now();
+    const replyText = result.log.join("\n").trim();
+    return this.patchSession(session.projectId, session.id, (s) => {
+      const prevMsgs = s.messages ?? [{ role: "user" as const, text: s.task, at: s.startedAt }];
+      const nextMsgs = replyText ? [...prevMsgs, { role: "assistant" as const, text: replyText, at: finishedAt }] : prevMsgs;
+      return s.status === "running"
+        ? { status: result.ok ? "done" : "error", finishedAt, log: [...s.log, ...lines], messages: nextMsgs }
+        : { log: [...s.log, ...lines], messages: nextMsgs };
+    });
   }
 
   /** Human approval for a session held by a gate. */
@@ -664,6 +671,7 @@ export class OfficeBus {
         status: "running",
         desk,
         startedAt: now(),
+        messages: [{ role: "user", text: input.message.trim(), at: now() }],
         routeReason: general ? "sem projeto vinculado: sessão normal no " + connector.name : "conversa no projeto " + p.name + " via " + connector.name,
         log: ["💬 Mordomo → " + connector.name + " (conversa somente leitura)" + (general ? " · sessão normal, sem projeto vinculado" : "")],
       };
@@ -673,11 +681,52 @@ export class OfficeBus {
   }
 
   async finishConversationSession(session: Session, result: { ok: boolean; text: string }): Promise<Session> {
-    return this.patchSession(session.projectId, session.id, (cur) => ({
-      status: result.ok ? "done" : "error",
-      finishedAt: now(),
-      log: [...cur.log, (result.ok ? "✅ " : "⚠️ ") + result.text.slice(0, 4000)],
-    }));
+    const finishedAt = now();
+    return this.patchSession(session.projectId, session.id, (cur) => {
+      const prev = cur.messages?.length ? cur.messages : [{ role: "user" as const, text: cur.task, at: cur.startedAt }];
+      return {
+        status: result.ok ? "done" : "error",
+        finishedAt,
+        log: [...cur.log, (result.ok ? "✅ " : "⚠️ ") + result.text.slice(0, 4000)],
+        messages: [...prev, { role: "assistant" as const, text: result.text, at: finishedAt }],
+      };
+    });
+  }
+
+  /** Returns structured conversation history for a Butler session, falling back to log for older sessions. */
+  async getSessionHistory(sessionId: string): Promise<SessionHistory> {
+    if (!/^[A-Za-z0-9_-]{3,80}$/.test(sessionId)) throw new ValidationError("ID de sessão inválido");
+    const { project, session } = await this.findSession(sessionId);
+    let messages: SessionMessage[];
+    if (session.messages && session.messages.length > 0) {
+      messages = session.messages;
+    } else {
+      messages = [{ role: "user", text: session.task, at: session.startedAt }];
+      const replyLogs = session.log.filter((l) => /^(✅|⚠️)\s+/.test(l));
+      if (replyLogs.length > 0) {
+        for (const l of replyLogs) {
+          messages.push({ role: "assistant", text: l.replace(/^(✅|⚠️)\s+/, "").trim(), at: session.finishedAt ?? session.startedAt });
+        }
+      } else {
+        const extra = session.log.filter((l) => !/^(💬|📨)\s+Mordomo\s+→/.test(l));
+        if (extra.length > 0) {
+          messages.push({ role: "system", text: extra.join("\n"), at: session.finishedAt ?? session.startedAt });
+        }
+      }
+    }
+    return {
+      id: session.id,
+      harness: session.harness,
+      origin: "butler",
+      title: session.task,
+      projectId: project.id,
+      projectName: project.name,
+      status: session.status,
+      startedAt: session.startedAt,
+      lastActivityAt: session.finishedAt ?? session.startedAt,
+      messages,
+      source: session.messages?.length ? "butler-messages" : "butler-log",
+    };
   }
 
   /**

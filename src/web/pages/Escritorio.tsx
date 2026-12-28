@@ -4,6 +4,7 @@ import { HarnessBadge, StageDots, isActiveRun, runProgress } from "./Pipes";
 import { api, type ConnectorView } from "../api";
 import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
 import { ChatMarkdown, splitSessionFooter } from "../components/ChatMarkdown";
+import { SessionHistoryModal, type HistoryTarget } from "../components/SessionHistoryModal";
 import { Badge, STATUS_LABEL } from "../ui";
 
 interface Props {
@@ -31,6 +32,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const [sending, setSending] = useState(false);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
   const [chatSessions, setChatSessions] = useState<Session[]>([]);
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const active = (p: Project) =>
     [...p.sessions]
       .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startedAt.localeCompare(a.startedAt))
-      .slice(0, 8);
+      .slice(0, 15);
   const allActive = projects.flatMap((p) => active(p).map((s) => ({ ...s, projectName: p.name })));
   const chatProject = project ?? projects[0];
   const conn = (id: string) => connectors.find((c) => c.id === id);
@@ -115,7 +117,8 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </div>
         )}
         <div className="agent-actions">
-          <button className="btn small" onClick={() => onOpenDiff(s.id)}>🔍 Ver diff</button>
+          <button className="btn small" onClick={() => setHistoryTarget({ origin: "butler", harness: s.harness, id: s.id, title: s.task })}>💬 Ver histórico</button>
+          <button className="btn small ghost" onClick={() => onOpenDiff(s.id)}>🔍 Ver diff</button>
           <button className="btn small ghost" onClick={() => setOpenLog(openLog === s.id ? null : s.id)}>
             {openLog === s.id ? "Fechar log" : "Ver log"}
           </button>
@@ -288,6 +291,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </form>
         </div>
       </aside>
+      <SessionHistoryModal target={historyTarget} connectors={connectors} onClose={() => setHistoryTarget(null)} />
     </div>
   );
 }

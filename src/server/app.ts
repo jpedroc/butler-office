@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { CONNECTOR_PRESETS, createDefaultRegistry, registerDeclarativeConnectors, registerOptionalBuiltins, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
+import { CONNECTOR_PRESETS, createDefaultRegistry, isValidHermesSessionId, readHermesSessionHistory, registerDeclarativeConnectors, registerOptionalBuiltins, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
 import { HOOK_EVENTS, type Agent, type ButlerMode, type Gate, type Hook, type OfficeStatus, type SecurityStatus, type SkillStatus } from "../shared/types.js";
 import type { SessionProvider } from "../connectors/discovery.js";
 import { BrainReader } from "./brainReader.js";
@@ -48,6 +48,8 @@ export interface AppOptions {
   harnesses?: HarnessesConfig;
   /** Test injection: per-harness session providers. */
   sessionProviders?: Record<string, SessionProvider>;
+  /** Test injection: read-only Hermes session history reader. */
+  hermesHistoryReader?: (sessionId: string) => Promise<import("../shared/types.js").SessionHistory>;
   registry?: ConnectorRegistry;
   simulate?: boolean;
   simulatedDelayMs?: number;
@@ -266,6 +268,41 @@ export function createApp(opts: AppOptions) {
   api.get(
     "/sessions",
     wrap(async (_req, res) => res.json((await bus.projects.list()).flatMap((p) => p.sessions.map((s) => ({ ...s, projectName: p.name }))))),
+  );
+  api.get(
+    "/sessions/:id/history",
+    wrap(async (req, res) => res.json(await bus.getSessionHistory(String(req.params.id ?? "")))),
+  );
+  api.get(
+    "/history/:origin/:harness/:id",
+    wrap(async (req, res) => {
+      const origin = String(req.params.origin ?? "");
+      const harness = String(req.params.harness ?? "").toLowerCase();
+      const id = String(req.params.id ?? "");
+      if (origin !== "butler" && origin !== "existing") throw new ValidationError("origin deve ser butler ou existing");
+      if (!/^[a-z0-9_-]{1,40}$/.test(harness)) throw new ValidationError("harness inválido");
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,99}$/.test(id) || id.includes("..")) throw new ValidationError("ID de sessão inválido");
+      if (origin === "butler") {
+        res.json(await bus.getSessionHistory(id));
+        return;
+      }
+      if (harness === "hermes") {
+        if (!isValidHermesSessionId(id)) throw new ValidationError("ID de sessão Hermes inválido");
+        const hist = opts.hermesHistoryReader
+          ? await opts.hermesHistoryReader(id)
+          : await readHermesSessionHistory(id, opts.harnesses?.hermes);
+        res.json(hist);
+        return;
+      }
+      res.json({
+        id,
+        harness,
+        origin: "existing",
+        messages: [],
+        source: "unsupported",
+        note: "Histórico somente leitura ainda não disponível para este harness.",
+      });
+    }),
   );
 
   // Delegation

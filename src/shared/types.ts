@@ -83,6 +83,29 @@ export interface Session {
   touchedFiles?: string[];
   /** Diff review comments sent back to the agent. */
   comments?: SessionComment[];
+  /** Structured conversation turns for Butler-created sessions. */
+  messages?: SessionMessage[];
+}
+
+export interface SessionMessage {
+  role: "user" | "assistant" | "system";
+  text: string;
+  at?: string;
+}
+
+export interface SessionHistory {
+  id: string;
+  harness: string;
+  origin: "butler" | "existing";
+  title?: string;
+  projectId?: string;
+  projectName?: string;
+  status?: SessionStatus;
+  startedAt?: string;
+  lastActivityAt?: string;
+  messages: SessionMessage[];
+  source: string;
+  note?: string;
 }
 
 export interface SessionComment {
