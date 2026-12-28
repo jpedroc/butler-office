@@ -140,6 +140,7 @@ export class OfficeBus {
   readonly coordinator: WorktreeCoordinator;
   /** Visual development pipelines (templates + runs). */
   readonly pipes: PipeService;
+  private readonly runningControllers = new Map<string, AbortController>();
   /** Conflicts, diffs, attention inbox and usage metrics. */
   readonly insights: InsightService;
 
@@ -332,15 +333,23 @@ export class OfficeBus {
   private async run(session: Session): Promise<Session> {
     const connector = this.registry.get(session.harness);
     if (!connector) throw new NotFoundError("Conector não registrado: " + session.harness);
-    const result = await connector.runTask({
-      taskId: session.id,
-      projectId: session.projectId,
-      prompt: session.task,
-      capabilities: session.capabilities,
-      cwd: session.worktree.startsWith("(") ? undefined : session.worktree,
-      branch: session.branch,
-      wrapperHooks: await this.hooksFor(connector.id),
-    });
+    const ac = new AbortController();
+    this.runningControllers.set(session.id, ac);
+    let result;
+    try {
+      result = await connector.runTask({
+        taskId: session.id,
+        projectId: session.projectId,
+        prompt: session.task,
+        capabilities: session.capabilities,
+        cwd: session.worktree.startsWith("(") ? undefined : session.worktree,
+        branch: session.branch,
+        wrapperHooks: await this.hooksFor(connector.id),
+        signal: ac.signal,
+      });
+    } finally {
+      this.runningControllers.delete(session.id);
+    }
     if (result.mode === "simulated" && this.opts.simulatedDelayMs) {
       await new Promise((r) => setTimeout(r, this.opts.simulatedDelayMs));
     }
@@ -370,6 +379,11 @@ export class OfficeBus {
   async stop(sessionId: string): Promise<Session> {
     const { project, session } = await this.findSession(sessionId);
     if (session.status !== "running" && session.status !== "waiting") throw new ValidationError("Sessão já encerrada");
+    const ac = this.runningControllers.get(sessionId);
+    if (ac) {
+      ac.abort();
+      this.runningControllers.delete(sessionId);
+    }
     return this.patchSession(project.id, sessionId, (cur) => ({ status: "done", finishedAt: now(), log: [...cur.log, "⏹ encerrada manualmente"] }));
   }
 

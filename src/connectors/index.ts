@@ -13,7 +13,7 @@ export * from "./hooks.js";
 export * from "./custom.js";
 export * from "./discovery.js";
 export * from "./hermes.js";
-export { CliHarnessConnector, commandExists } from "./base.js";
+export { CliHarnessConnector, commandExists, killProcessTree, resolveExecutablePath, resolveSpawnCommand } from "./base.js";
 
 export const BUILTIN_CONNECTORS = {
   codex: createCodexConnector,
@@ -24,7 +24,7 @@ export const BUILTIN_CONNECTORS = {
 } as const;
 
 /** Per-harness CLI settings from butler-office.config.yaml ("harnesses:"). */
-export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string; provider?: string; model?: string }>;
+export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; sessionTimeoutMs?: number; toolsets?: string; provider?: string; model?: string }>;
 
 /**
  * First-class connectors registered on demand (not part of the five defaults, so a
@@ -44,7 +44,15 @@ export function registerOptionalBuiltins(
     const cfg = opts.harnesses?.[id];
     const wanted = (cfg && cfg.enabled !== false) || opts.butlerHarness === id;
     if (!wanted || registry.get(id)) continue;
-    registry.register(factory(opts.simulate, { ...(cfg?.cliCommand ? { cliCommand: cfg.cliCommand } : {}) }));
+    registry.register(
+      factory(opts.simulate, {
+        ...(cfg?.cliCommand ? { cliCommand: cfg.cliCommand } : {}),
+        ...(cfg?.provider ? { provider: cfg.provider } : {}),
+        ...(cfg?.model ? { model: cfg.model } : {}),
+        ...(cfg?.timeoutMs ? { timeoutMs: cfg.timeoutMs } : {}),
+        ...(cfg?.sessionTimeoutMs ? { sessionTimeoutMs: cfg.sessionTimeoutMs } : {}),
+      }),
+    );
     added.push(id);
   }
   return added;

@@ -42,11 +42,12 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
   const special = sel === "hub" || sel === "copa" || sel === "biblioteca";
-  const active = (p: Project) =>
+  const roomSessions = (p: Project) =>
     [...p.sessions]
       .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startedAt.localeCompare(a.startedAt))
       .slice(0, 15);
-  const allActive = projects.flatMap((p) => active(p).map((s) => ({ ...s, projectName: p.name })));
+  const activeCount = (p: Project) => p.sessions.filter(isActive).length;
+  const allActive = projects.flatMap((p) => p.sessions.filter(isActive).map((s) => ({ ...s, projectName: p.name })));
   const chatProject = project ?? projects[0];
   const conn = (id: string) => connectors.find((c) => c.id === id);
 
@@ -171,7 +172,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           <>
             <header className="card-head">
               <h2>🏠 {project.name}</h2>
-              <Badge tone="blue">{active(project).length} sessões ativas</Badge>
+              <Badge tone="blue">{activeCount(project)} sessões ativas</Badge>
             </header>
             {conflicts.filter((c) => c.projectId === project.id).length > 0 && (
               <div className="room-conflicts">
@@ -236,7 +237,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
                   ⚡ Delegar p/ Nitro (mobile_emulator)
                 </button>
               </div>
-              <ul className="agent-list">{active(project).length ? active(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
+              <ul className="agent-list">{roomSessions(project).length ? roomSessions(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
             </div>
           </>
         )}

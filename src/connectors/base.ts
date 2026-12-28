@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { BLOCKED_DISCOVERY, exportFileProvider, type ConnectorDiscovery, type DiscoveryOptions } from "./discovery.js";
 import type { DiscoveredSession, DiscoverySupport } from "../shared/types.js";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import type { AvatarSpec, Capability, HarnessConnector, HealthStatus, TaskRequest, TaskResult } from "./types.js";
 import {
   exportHooksWith,
@@ -15,6 +15,8 @@ import {
   type HookSyncResult,
   type HookTranslator,
 } from "./hooks.js";
+
+export const DEFAULT_TASK_TIMEOUT_MS = 240_000;
 
 export interface CliConnectorOptions {
   id: string;
@@ -31,20 +33,120 @@ export interface CliConnectorOptions {
   simulate?: boolean;
   /** Existing-session discovery (defaults to blocked). */
   discovery?: ConnectorDiscovery;
+  /** Default execution timeout (ms) for real CLI tasks. */
+  timeoutMs?: number;
+  /** Optional custom health check (e.g. verify --version output for CLI stubs). */
+  customHealthCheck?: (cliCommand: string) => Promise<HealthStatus>;
 }
 
-/** Returns true when an executable is resolvable on PATH. */
-export function commandExists(cmd: string): Promise<boolean> {
-  // Absolute/relative paths (e.g. C:/Users/x/AppData/Local/hermes/bin/hermes.exe): check the file itself.
-  if (path.isAbsolute(cmd) || /[\\/]/.test(cmd)) return Promise.resolve(existsSync(cmd));
+/**
+ * Wraps Windows script executables (.ps1 / .cmd / .bat) so spawn(..., { shell: false })
+ * never throws ENOENT and never invokes an interpolated shell command string.
+ */
+export function resolveSpawnCommand(
+  cliCommand: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  resolvedPath?: string | null,
+): { command: string; args: string[] } {
+  const target = resolvedPath || cliCommand;
+  if (platform === "win32") {
+    if (/\.ps1$/i.test(target)) {
+      return {
+        command: "powershell.exe",
+        args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", target, ...args],
+      };
+    }
+    if (/\.(cmd|bat)$/i.test(target)) {
+      return {
+        command: "cmd.exe",
+        args: ["/c", target, ...args],
+      };
+    }
+  }
+  return { command: target, args };
+}
+
+/** Resolves an executable path on PATH (or checks an absolute/relative path directly). */
+export function resolveExecutablePath(cmd: string): Promise<string | null> {
+  if (path.isAbsolute(cmd) || /[\\/]/.test(cmd)) {
+    return Promise.resolve(existsSync(cmd) ? cmd : null);
+  }
   return new Promise((resolve) => {
     const isWin = process.platform === "win32";
     const probe = spawn(isWin ? "where" : "sh", isWin ? [cmd] : ["-c", "command -v " + JSON.stringify(cmd)], {
-      stdio: "ignore",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
-    probe.on("error", () => resolve(false));
-    probe.on("exit", (code) => resolve(code === 0));
+    let out = "";
+    probe.stdout?.on("data", (d: Buffer) => (out += d.toString()));
+    probe.on("error", () => resolve(null));
+    probe.on("exit", (code) => {
+      if (code !== 0) return resolve(null);
+      const lines = out
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && existsSync(l));
+      if (!lines.length) return resolve(out.trim().split(/\r?\n/)[0]?.trim() || null);
+      if (isWin) {
+        const preferred =
+          lines.find((l) => /\.exe$/i.test(l)) ??
+          lines.find((l) => /\.(cmd|bat)$/i.test(l)) ??
+          lines.find((l) => /\.ps1$/i.test(l)) ??
+          lines[0]!;
+        return resolve(preferred);
+      }
+      resolve(lines[0]!);
+    });
   });
+}
+
+/** Returns true when an executable is resolvable on PATH. */
+export async function commandExists(cmd: string): Promise<boolean> {
+  return (await resolveExecutablePath(cmd)) !== null;
+}
+
+/** Kills a child process and its descendants cleanly across Windows and POSIX. */
+export function killProcessTree(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
+  const pid = child.pid;
+  if (!pid) {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      /* already exited */
+    }
+    return;
+  }
+  if (platform === "win32") {
+    try {
+      const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        shell: false,
+        windowsHide: true,
+      });
+      killer.on("error", () => undefined);
+    } catch {
+      /* ignore */
+    }
+    try {
+      child.kill();
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    /* ignore */
+  }
+  setTimeout(() => {
+    try {
+      if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+    } catch {
+      /* ignore */
+    }
+  }, 500).unref();
 }
 
 /** Runs one shell command (used for wrapper hooks). */
@@ -52,7 +154,7 @@ function runShell(command: string, cwd?: string): Promise<{ ok: boolean; out: st
   return new Promise((resolve) => {
     const child = spawn(command, { cwd, shell: true });
     let out = "";
-    const timer = setTimeout(() => child.kill(), 30000);
+    const timer = setTimeout(() => killProcessTree(child), 30000);
     child.stdout.on("data", (d: Buffer) => (out += d.toString()));
     child.stderr.on("data", (d: Buffer) => (out += d.toString()));
     child.on("error", (e) => {
@@ -83,6 +185,8 @@ export class CliHarnessConnector implements HarnessConnector {
   private readonly translator: HookTranslator;
   private readonly forceSimulate: boolean;
   private readonly discovery: ConnectorDiscovery;
+  private readonly timeoutMs: number;
+  private readonly customHealthCheck?: (cliCommand: string) => Promise<HealthStatus>;
 
   constructor(opts: CliConnectorOptions) {
     this.id = opts.id;
@@ -96,6 +200,8 @@ export class CliHarnessConnector implements HarnessConnector {
     this.hookFile = this.translator.file;
     this.forceSimulate = opts.simulate ?? false;
     this.discovery = opts.discovery ?? BLOCKED_DISCOVERY;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_TASK_TIMEOUT_MS;
+    this.customHealthCheck = opts.customHealthCheck;
   }
 
   get discoverySupport(): DiscoverySupport {
@@ -127,7 +233,8 @@ export class CliHarnessConnector implements HarnessConnector {
 
   async checkHealth(): Promise<HealthStatus> {
     if (this.simulated()) return { ok: true, mode: "simulated", detail: "simulação forçada" };
-    const found = await commandExists(this.cliCommand);
+    if (this.customHealthCheck) return this.customHealthCheck(this.cliCommand);
+    const found = await resolveExecutablePath(this.cliCommand);
     return found
       ? { ok: true, mode: "cli", detail: this.cliCommand + " encontrado no PATH" }
       : { ok: true, mode: "simulated", detail: this.cliCommand + " não instalado — usando simulação" };
@@ -170,13 +277,51 @@ export class CliHarnessConnector implements HarnessConnector {
         ],
       };
     }
+    const resolved = await resolveExecutablePath(this.cliCommand);
+    const spec = resolveSpawnCommand(this.cliCommand, args, process.platform, resolved);
+    const timeoutMs = task.timeoutMs ?? this.timeoutMs;
     const res = await new Promise<TaskResult>((resolve) => {
       const log: string[] = [...before];
-      const child = spawn(this.cliCommand, args, { cwd: task.cwd, shell: false });
-      child.stdout.on("data", (d: Buffer) => log.push(...d.toString().split(/\r?\n/).filter(Boolean)));
-      child.stderr.on("data", (d: Buffer) => log.push(...d.toString().split(/\r?\n/).filter(Boolean)));
-      child.on("error", (err) => resolve({ taskId: task.taskId, harness: this.id, mode: "cli", ok: false, command, log: [...log, String(err)] }));
-      child.on("exit", (code) => resolve({ taskId: task.taskId, harness: this.id, mode: "cli", ok: code === 0, command, log }));
+      let settled = false;
+      let timedOut = false;
+      let aborted = false;
+      const finish = (ok: boolean, extra?: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        task.signal?.removeEventListener("abort", onAbort);
+        if (extra) log.push(extra);
+        resolve({ taskId: task.taskId, harness: this.id, mode: "cli", ok, command, log });
+      };
+      if (task.signal?.aborted) {
+        finish(false, "⏹ Sessão encerrada antes de iniciar o processo.");
+        return;
+      }
+      const child = spawn(spec.command, spec.args, {
+        cwd: task.cwd,
+        shell: false,
+        windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", NO_COLOR: "1" },
+      });
+      child.stdin?.end();
+      const onAbort = () => {
+        aborted = true;
+        killProcessTree(child);
+        finish(false, "⏹ Processo encerrado manualmente.");
+      };
+      task.signal?.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killProcessTree(child);
+        finish(false, "⏱️ Timeout após " + timeoutMs + " ms — processo encerrado.");
+      }, timeoutMs);
+      child.stdout?.on("data", (d: Buffer) => log.push(...d.toString().replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).filter(Boolean)));
+      child.stderr?.on("data", (d: Buffer) => log.push(...d.toString().replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).filter(Boolean)));
+      child.on("error", (err) => finish(false, String(err)));
+      child.on("exit", (code) => {
+        if (timedOut || aborted) return;
+        finish(code === 0);
+      });
     });
     res.log.push(...(await this.runWrapperHooks(task, [res.ok ? "stop" : "postToolUseFailure"], false)));
     return res;

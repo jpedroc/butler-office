@@ -21,11 +21,33 @@ export const HERMES_RESUME = "hermes --resume {id}";
 export const HERMES_LIST_LIMIT = 40;
 export const HERMES_LIST_TIMEOUT_MS = 15_000;
 
+export const HERMES_DELEGATE_TIMEOUT_MS = 240_000;
+
 export interface HermesOptions {
   /** Binary name on PATH or absolute path to hermes(.exe). */
   cliCommand?: string;
   /** Timeout for `hermes sessions list` (ms). */
   listTimeoutMs?: number;
+  /** Per-invocation provider override (--ignore-user-config --provider <provider>). */
+  provider?: string;
+  /** Per-invocation model override (-m <model>). */
+  model?: string;
+  /** Timeout (ms) for delegated sessions (default 240s). */
+  sessionTimeoutMs?: number;
+  /** General timeout (ms) from harnesses.hermes.timeoutMs. */
+  timeoutMs?: number;
+}
+
+/** Builds argv for delegated Hermes sessions (-z one-shot + fast reasoning + optional provider/model override). */
+export function hermesDelegateArgs(prompt: string, opts: { provider?: string; model?: string } = {}): string[] {
+  const args = ["-z", prompt, "--reasoning", "none"];
+  if (opts.provider && /^[A-Za-z0-9._-]{1,40}$/.test(opts.provider)) {
+    args.push("--ignore-user-config", "--provider", opts.provider);
+  }
+  if (opts.model && /^[A-Za-z0-9._:/@-]{1,120}$/.test(opts.model)) {
+    args.push("-m", opts.model);
+  }
+  return args;
 }
 
 export interface HermesSessionRow {
@@ -160,8 +182,9 @@ export const createHermesConnector = (simulate?: boolean, opts: HermesOptions = 
     cliCommand: opts.cliCommand || "hermes",
     capabilities: ["code_edit", "docs", "research"],
     avatar: { body: "#c026d3", hair: "#3b0764", accent: "#f5d0fe", glyph: "🟣", badge: "HM" },
-    // One-shot: prints ONLY the final answer to stdout.
-    buildArgs: (t) => ["-z", t.prompt],
+    // One-shot: prints ONLY the final answer to stdout, honoring configured provider/model.
+    buildArgs: (t) => hermesDelegateArgs(t.prompt, { provider: opts.provider, model: opts.model }),
+    timeoutMs: opts.sessionTimeoutMs ?? (opts.timeoutMs && opts.timeoutMs >= 120_000 ? opts.timeoutMs : HERMES_DELEGATE_TIMEOUT_MS),
     discovery: hermesDiscovery(opts),
     simulate,
   });

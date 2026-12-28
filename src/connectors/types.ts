@@ -55,6 +55,10 @@ export interface TaskRequest {
   branch?: string;
   /** Hooks this harness cannot run natively; the connector runs them around the CLI. */
   wrapperHooks?: CanonicalHook[];
+  /** Optional AbortSignal to kill the running CLI process tree when stopped. */
+  signal?: AbortSignal;
+  /** Optional per-task execution timeout in milliseconds. */
+  timeoutMs?: number;
 }
 
 export interface TaskResult {
