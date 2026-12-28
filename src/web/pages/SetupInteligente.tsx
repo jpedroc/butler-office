@@ -19,7 +19,7 @@ export function SetupInteligente({ connectors, refresh, notify }: Props) {
     if (!projectsDir.trim()) return notify("Informe a pasta de projetos", true);
     setBusy(kind);
     try {
-      const r = kind === "discover" ? await api.discover({ projectsDir, brainDir }) : await api.bootstrap({ projectsDir, brainDir, harness: harness || undefined });
+      const r = kind === "discover" ? await api.discover({ projectsDir, brainDir }) : await api.bootstrap({ projectsDir, brainDir, harness: harness && connectors.some((c) => c.enabled && c.id === harness) ? harness : undefined });
       setResult(r);
       if (kind === "bootstrap") {
         notify("Setup concluído: " + (r.notes?.created.length ?? 0) + " nota(s) criada(s), " + (r.draftSkills?.length ?? 0) + " skill(s) em rascunho");
@@ -47,9 +47,9 @@ export function SetupInteligente({ connectors, refresh, notify }: Props) {
           <input placeholder="Pasta de dados (vazio = padrão do Butler)" value={brainDir} onChange={(e) => setBrainDir(e.target.value)} aria-label="Pasta do segundo cérebro" />
         </div>
         <div className="form-row">
-          <select value={harness} onChange={(e) => setHarness(e.target.value)} aria-label="Harness para IA">
+          <select value={connectors.some((c) => c.enabled && c.id === harness) ? harness : ""} onChange={(e) => setHarness(e.target.value)} aria-label="Harness para IA">
             <option value="">IA: primeiro runner instalado</option>
-            {connectors.map((c) => (
+            {connectors.filter((c) => c.enabled).map((c) => (
               <option key={c.id} value={c.id}>IA: {c.name}</option>
             ))}
           </select>

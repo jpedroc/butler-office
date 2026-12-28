@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Agent, Skill, SkillStatus } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { Badge, Card, Toggle } from "../ui";
+import { resolveHarnessSelection } from "../connectorChoices";
 
 interface Props {
   connectors: ConnectorView[];
@@ -21,7 +22,7 @@ export function AgentesSkills({ connectors, notify }: Props) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [filter, setFilter] = useState<"all" | SkillStatus>("all");
-  const [agent, setAgent] = useState({ name: "", role: "", harness: "codex", capabilities: "" });
+  const [agent, setAgent] = useState({ name: "", role: "", harness: "", capabilities: "" });
   const [skill, setSkill] = useState({ name: "", description: "" });
 
   const load = async () => {
@@ -32,6 +33,16 @@ export function AgentesSkills({ connectors, notify }: Props) {
   useEffect(() => {
     load().catch((e: Error) => notify(e.message, true));
   }, []);
+
+  // Default harness = first enabled connector; re-pick if the selected one gets disabled.
+  useEffect(() => {
+    setAgent((a) => {
+      const next = resolveHarnessSelection(a.harness, connectors);
+      return next === a.harness ? a : { ...a, harness: next };
+    });
+  }, [connectors]);
+  const enabled = connectors.filter((c) => c.enabled);
+  const agentHarness = resolveHarnessSelection(agent.harness, connectors);
 
   const act = async (fn: () => Promise<unknown>, ok?: string) => {
     try {
@@ -81,10 +92,10 @@ export function AgentesSkills({ connectors, notify }: Props) {
               await api.createAgent({
                 name: agent.name,
                 role: agent.role,
-                harness: agent.harness,
+                harness: agentHarness,
                 capabilities: agent.capabilities.split(",").map((x) => x.trim()).filter(Boolean),
               });
-              setAgent({ name: "", role: "", harness: agent.harness, capabilities: "" });
+              setAgent({ name: "", role: "", harness: agentHarness, capabilities: "" });
             }, "Agente criado");
           }}
         >
@@ -93,8 +104,9 @@ export function AgentesSkills({ connectors, notify }: Props) {
             <input placeholder="Papel" value={agent.role} onChange={(e) => setAgent({ ...agent, role: e.target.value })} />
           </div>
           <div className="form-row">
-            <select value={agent.harness} onChange={(e) => setAgent({ ...agent, harness: e.target.value })} aria-label="Harness">
-              {connectors.map((c) => (
+            <select value={agentHarness} onChange={(e) => setAgent({ ...agent, harness: e.target.value })} aria-label="Harness" disabled={!enabled.length}>
+              {!enabled.length && <option value="">Nenhum conector ativo</option>}
+              {enabled.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>

@@ -6,6 +6,7 @@ import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
 import { ChatMarkdown, splitSessionFooter } from "../components/ChatMarkdown";
 import { SessionHistoryModal, type HistoryTarget } from "../components/SessionHistoryModal";
 import { Badge, STATUS_LABEL } from "../ui";
+import { focusPresets, resolveHarnessSelection } from "../connectorChoices";
 
 interface Props {
   projects: Project[];
@@ -19,8 +20,6 @@ interface Props {
   notify: (msg: string, error?: boolean) => void;
 }
 
-const FOCUS_PRESETS = ["Back", "Front", "API", "Incidente", "Obs", "Review", "Emulador", "Docs", "Testes"];
-
 export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflicts, onOpenDiff, focusRoom, refresh, notify }: Props) {
   const [night, setNight] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => orderRooms(projects)[0]?.id ?? null);
@@ -33,11 +32,23 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
   const [chatSessions, setChatSessions] = useState<Session[]>([]);
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
-  const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
+  const [spawn, setSpawn] = useState({ focus: "Back", harness: "" });
 
   useEffect(() => {
     if (focusRoom) setSelected(focusRoom.id);
   }, [focusRoom]);
+
+  // Default harness = first enabled connector; re-pick if the selected one gets disabled.
+  useEffect(() => {
+    setSpawn((s) => {
+      const next = resolveHarnessSelection(s.harness, connectors);
+      return next === s.harness ? s : { ...s, harness: next };
+    });
+  }, [connectors]);
+  const enabled = connectors.filter((c) => c.enabled);
+  const presets = focusPresets(connectors);
+  // Derived so the very first render already shows an enabled connector (no empty flash before the effect).
+  const spawnHarness = resolveHarnessSelection(spawn.harness, connectors);
   const conflictFilesOf = (sessionId: string) => conflicts.filter((c) => c.sessionIds?.includes(sessionId)).map((c) => c.file!);
   const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
@@ -208,35 +219,27 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
                 className="spawn"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (!spawnHarness) return notify("Nenhum conector ativo para abrir a sessão", true);
                   void run(
-                    () => api.delegate({ projectId: project.id, prompt: spawn.focus + " — sessão iniciada pelo inspetor", harness: spawn.harness, focus: spawn.focus }),
-                    "Nova sessão " + spawn.harness + " [" + spawn.focus + "]",
+                    () => api.delegate({ projectId: project.id, prompt: spawn.focus + " — sessão iniciada pelo inspetor", harness: spawnHarness, focus: spawn.focus }),
+                    "Nova sessão " + spawnHarness + " [" + spawn.focus + "]",
                   );
                 }}
               >
                 <input list="focus-presets" value={spawn.focus} onChange={(e) => setSpawn({ ...spawn, focus: e.target.value })} aria-label="Foco da sessão" placeholder="Foco" required maxLength={14} />
                 <datalist id="focus-presets">
-                  {FOCUS_PRESETS.map((f) => (
+                  {presets.map((f) => (
                     <option key={f} value={f} />
                   ))}
                 </datalist>
-                <select value={spawn.harness} onChange={(e) => setSpawn({ ...spawn, harness: e.target.value })} aria-label="Harness">
-                  {connectors.filter((c) => c.enabled).map((c) => (
+                <select value={spawnHarness} onChange={(e) => setSpawn({ ...spawn, harness: e.target.value })} aria-label="Harness" disabled={!enabled.length}>
+                  {!enabled.length && <option value="">Nenhum conector ativo</option>}
+                  {enabled.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
-                <button className="btn" type="submit">+ Sessão</button>
+                <button className="btn" type="submit" disabled={!spawnHarness}>+ Sessão</button>
               </form>
-              <div className="quick-actions">
-                <button
-                  className="btn nitro"
-                  onClick={() =>
-                    run(() => api.delegate({ projectId: project.id, prompt: "Rodar teste no emulador mobile", capabilities: ["mobile_emulator"], focus: "Emulador" }), "Delegado ao Nitro ⚡ (mobile_emulator)")
-                  }
-                >
-                  ⚡ Delegar p/ Nitro (mobile_emulator)
-                </button>
-              </div>
               <ul className="agent-list">{roomSessions(project).length ? roomSessions(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
             </div>
           </>
