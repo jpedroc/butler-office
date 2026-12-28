@@ -3,6 +3,7 @@ import type { InboxItem, PipeRun, Project, Session } from "../../shared/types";
 import { HarnessBadge, StageDots, isActiveRun, runProgress } from "./Pipes";
 import { api, type ConnectorView } from "../api";
 import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
+import { ChatMarkdown, splitSessionFooter } from "../components/ChatMarkdown";
 import { Badge, STATUS_LABEL } from "../ui";
 
 interface Props {
@@ -252,9 +253,22 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
         <div className="chat">
           <h3>💬 Mordomo {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
           <div className="chat-log">
-            {chatLog.slice(-8).map((m, i) => (
-              <div key={i} className={"bubble " + m.who} style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
-            ))}
+            {chatLog.slice(-8).map((m, i) => {
+              if (m.who === "voce") {
+                return (
+                  <div key={i} className="bubble voce" style={{ whiteSpace: "pre-wrap" }}>
+                    {m.text}
+                  </div>
+                );
+              }
+              const { body, footer } = splitSessionFooter(m.text);
+              return (
+                <div key={i} className="bubble mordomo">
+                  <ChatMarkdown text={body} />
+                  {footer && <div className="chat-session-footer">{footer}</div>}
+                </div>
+              );
+            })}
             {sending && pendingMsg && <div className="bubble mordomo">🎩 Mordomo pensando…</div>}
           </div>
           {chatSessions.length > 0 && (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ButlerChatReply, ButlerStatus, DiscoveredSession, HarnessDiscoveryReport, OfficeStatus, WorkfrontBoard } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
+import { ChatMarkdown } from "../components/ChatMarkdown";
 import { Card } from "../ui";
 
 interface Props {
@@ -283,8 +284,9 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
                     return (
                       <>
                         {answered && (
-                          <div className="bubble mordomo butler-reply" data-testid="butler-reply" style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>
-                            <strong>🎩 Mordomo ({r.harness!.id}):</strong><br />{r.harness!.reply}
+                          <div className="bubble mordomo butler-reply" data-testid="butler-reply" style={{ marginBottom: 8 }}>
+                            <div className="butler-reply-head"><strong>🎩 Mordomo ({r.harness!.id}):</strong></div>
+                            <ChatMarkdown text={r.harness!.reply!} />
                           </div>
                         )}
                         {why && (
