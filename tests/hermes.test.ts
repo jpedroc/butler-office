@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import { loadConfig } from "../src/server/config";
 import { buildButlerPrompt, hermesButlerArgs, readOnlyCliAdapter } from "../src/server/butler";
-import { createDefaultRegistry, createHermesConnector, hermesSessionsProvider, parseHermesSessionsList, registerOptionalBuiltins } from "../src/connectors";
+import { createDefaultRegistry, createHermesConnector, hermesLastActiveToIso, hermesSessionsProvider, parseHermesSessionsList, registerOptionalBuiltins } from "../src/connectors";
 import { initBrain } from "../src/setup/initBrain";
 import type { ButlerChatReply, DiscoveredSession, HarnessDiscoveryReport } from "../src/shared/types";
 import request from "./authRequest";
@@ -64,6 +64,42 @@ describe("parseHermesSessionsList (Hermes v0.22.5)", () => {
     expect(parseHermesSessionsList("")).toEqual([]);
     expect(parseHermesSessionsList("No sessions found.\n")).toEqual([]);
     expect(parseHermesSessionsList("x   y   2026-12-01   ../../etc/passwd")).toEqual([]);
+  });
+});
+
+/** Real v0.22.5 rows with relative "Last Active" and a Butler-owned workspace. */
+const HERMES_V0225_RELATIVE = [
+  "Title                        Workspace          Last Active   ID",
+  "─────────────────────────────────────────────────────────────────",
+  "Setup contrato Zeta          hermes-butler      just now      local-ddace98313c30668cb394dc51e606eb850f8134b44e8dbba8d4521dc254ad702",
+  "Responda apenas: OK #3       .butler-data       2m ago        local-d9ae03369901571697d4a4bc4e651d22e68a7c486ab94d1a5597463ef81f5432",
+  "rotina-d-revisao-semanal ·   Calixto            20m ago       local-809014569520d47bf25cf76b2ad27afb4394571e79f9d54b0b8e8055bf6badae",
+  "# Contrato Zeta              .butler-data       3h ago        local-725ae029b1ead72d3c778f95c8a25503f7cec1c5b9d285395482a9d8a1f8683d",
+  "Criar mecanismo de venda a   Calixto            2026-12-15    local-c154835ed2b46f1cc320f515b778c37bd8f00e5e33d9f1beab655ec6b766acbe",
+].join("\n");
+
+describe("Hermes relative Last Active", () => {
+  it("parses relative times and converts them to ISO", () => {
+    const rows = parseHermesSessionsList(HERMES_V0225_RELATIVE);
+    expect(rows.map((r) => r.lastActive)).toEqual(["just now", "2m ago", "20m ago", "3h ago", "2026-12-15"]);
+    expect(rows[3]!.title).toBe("# Contrato Zeta");
+    const now = Date.parse("2026-12-28T13:00:00.000Z");
+    expect(hermesLastActiveToIso("just now", now)).toBe("2026-12-28T13:00:00.000Z");
+    expect(hermesLastActiveToIso("20m ago", now)).toBe("2026-12-28T12:40:00.000Z");
+    expect(hermesLastActiveToIso("3h ago", now)).toBe("2026-12-28T10:00:00.000Z");
+    expect(hermesLastActiveToIso("2d ago", now)).toBe("2026-12-26T13:00:00.000Z");
+    expect(hermesLastActiveToIso("yesterday", now)).toBe("2026-12-27T13:00:00.000Z");
+    expect(hermesLastActiveToIso("2026-12-15", now)).toBe("2026-12-15");
+    expect(hermesLastActiveToIso("??", now)).toBeUndefined();
+  });
+
+  it("hides Butler's own Hermes chats (workspace hermes-butler) from discovery", async () => {
+    writeFileSync(path.join(root, "list-rel.txt"), HERMES_V0225_RELATIVE);
+    const f = script("hermes-rel", "process.stdout.write(require('fs').readFileSync(" + JSON.stringify(path.join(root, "list-rel.txt")) + ", 'utf8'));");
+    const found = await hermesSessionsProvider({ cliCommand: f })({});
+    expect(found).toHaveLength(4);
+    expect(found.some((s) => s.title?.includes("hermes-butler"))).toBe(false);
+    expect(Date.parse(found[0]!.lastActivityAt!)).toBeGreaterThan(Date.now() - 10 * 60e3);
   });
 });
 
@@ -157,7 +193,8 @@ describe("API + Butler with Hermes", () => {
     const r = (await request(app).post("/api/butler/chat").send({ message: "Onde paramos e qual sessão eu retomo?" }).expect(200)).body as ButlerChatReply;
     expect(r.harness).toMatchObject({ id: "hermes", called: true });
     expect(r.executed).toEqual([]);
-    const echoed = JSON.parse(r.harness.reply!) as { argv: string[] };
+    const echoed = JSON.parse(r.harness.reply!) as { argv: string[]; cwd: string };
+    expect(path.basename(echoed.cwd)).toBe("hermes-butler");
     expect(echoed.argv[0]).toBe("-z");
     expect(echoed.argv.slice(2)).toEqual(["--ignore-rules", "-t", "session_search"]);
     expect(echoed.argv[1]).toContain("Contrato sintético");

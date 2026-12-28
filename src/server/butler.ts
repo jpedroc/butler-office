@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { runNoShell } from "../connectors/hermes.js";
+import { HERMES_BUTLER_WORKSPACE, runNoShell } from "../connectors/hermes.js";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -319,9 +319,12 @@ export function readOnlyCliAdapter(harness: string, cwd: string, cli: HarnessCli
       id: "hermes",
       ask: async (input) => {
         if (path.isAbsolute(bin) && !existsSync(bin)) throw new Error("hermes não encontrado em " + bin);
+        // Dedicated workspace: keeps Butler chats out of discovery and away from repo AGENTS.md files.
+        const workdir = path.join(cwd, HERMES_BUTLER_WORKSPACE);
+        await mkdir(workdir, { recursive: true });
         let out: string;
         try {
-          out = await runNoShell(bin, hermesButlerArgs(buildButlerPrompt(input, MAX_ARGV_PROMPT), cli.toolsets, { provider: cli.provider, model: cli.model }), { timeoutMs, cwd });
+          out = await runNoShell(bin, hermesButlerArgs(buildButlerPrompt(input, MAX_ARGV_PROMPT), cli.toolsets, { provider: cli.provider, model: cli.model }), { timeoutMs, cwd: workdir });
         } catch (e) {
           if ((e as { code?: string }).code === "ENOENT") throw new Error("hermes não instalado/encontrado no PATH (configure harnesses.hermes.cliCommand)");
           throw new Error("hermes: " + (e as Error).message);

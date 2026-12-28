@@ -31,30 +31,65 @@ export interface HermesSessionRow {
   id: string;
   title?: string;
   workspace?: string;
-  /** YYYY-MM-DD as printed by Hermes ("Last Active"). */
+  /** As printed by Hermes ("Last Active"): YYYY-MM-DD or relative ("just now", "20m ago"). */
   lastActive?: string;
 }
 
-const ROW = /^(.*?)\s{2,}(\S.*?)\s{2,}(\d{4}-\d{2}-\d{2})\s+(\S+)\s*$/;
 const HERMES_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,99}$/;
+const LAST_ACTIVE = /^(\d{4}-\d{2}-\d{2}|just now|now|today|yesterday|\d+\s*(?:s|sec|secs|m|min|mins|h|hr|hrs|d|w|mo|y|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago)$/i;
+/** Butler's own Hermes conversations run in <dataDir>/hermes-butler; discovery hides them (they are not "existing" sessions). */
+export const HERMES_BUTLER_WORKSPACE = "hermes-butler";
 const blank = (v: string | undefined) => {
   const t = (v ?? "").trim();
   return !t || /^[—–-]+$/.test(t) ? undefined : t;
 };
 
-/** Parses the table printed by `hermes sessions list` (v0.22.5). Unknown lines are ignored. */
+const UNIT_MS: Record<string, number> = { s: 1e3, m: 60e3, h: 3600e3, d: 86400e3, w: 7 * 86400e3, mo: 30 * 86400e3, y: 365 * 86400e3 };
+const unitKey = (u: string) => {
+  const x = u.toLowerCase();
+  if (x.startsWith("mo")) return "mo";
+  if (x.startsWith("mi") || x === "m") return "m";
+  if (x.startsWith("s")) return "s";
+  if (x.startsWith("h")) return "h";
+  if (x.startsWith("d")) return "d";
+  if (x.startsWith("w")) return "w";
+  return "y";
+};
+
+/** "2026-12-15" stays a date; "just now" / "20m ago" / "3h ago" / "yesterday" become an ISO timestamp relative to now. */
+export function hermesLastActiveToIso(v: string | undefined, now = Date.now()): string | undefined {
+  const t = (v ?? "").trim().toLowerCase();
+  if (!t) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  if (t === "just now" || t === "now" || t === "today") return new Date(now).toISOString();
+  if (t === "yesterday") return new Date(now - 86400e3).toISOString();
+  const m = /^(\d+)\s*([a-z]+)\s+ago$/.exec(t);
+  return m ? new Date(now - Number(m[1]) * UNIT_MS[unitKey(m[2]!)]!).toISOString() : undefined;
+}
+
+/**
+ * Parses the table printed by `hermes sessions list` (v0.22.5): columns separated by 2+ spaces,
+ * the ID is the last column and "Last Active" is a date (YYYY-MM-DD) or relative ("just now", "20m ago").
+ * Unknown lines (header, rule, "… more not shown") are ignored.
+ */
 export function parseHermesSessionsList(text: string): HermesSessionRow[] {
   const out: HermesSessionRow[] = [];
   const seen = new Set<string>();
   for (const raw of String(text ?? "").split(/\r?\n/)) {
     const line = raw.replace(/\u001b\[[0-9;]*m/g, "").replace(/\s+$/, "");
     if (!line.trim() || /^[\s─━═\-]+$/.test(line)) continue;
-    const m = ROW.exec(line);
+    const m = /^(.*\S)\s{2,}(\S+)$/.exec(line);
     if (!m) continue;
-    const [, title, workspace, lastActive, id] = m as unknown as [string, string, string, string, string];
+    const id = m[2]!;
     if (!HERMES_ID.test(id) || seen.has(id)) continue;
+    const parts = m[1]!.split(/\s{2,}/);
+    if (parts.length < 3) continue;
+    const lastActive = parts.pop()!.trim();
+    if (!LAST_ACTIVE.test(lastActive)) continue;
+    const workspace = blank(parts.pop());
+    const title = blank(parts.join("  "));
     seen.add(id);
-    out.push({ id, ...(blank(title) ? { title: blank(title) } : {}), ...(blank(workspace) ? { workspace: blank(workspace) } : {}), lastActive });
+    out.push({ id, ...(title ? { title } : {}), ...(workspace ? { workspace } : {}), lastActive });
   }
   return out;
 }
@@ -96,9 +131,11 @@ export function hermesSessionsProvider(opts: HermesOptions = {}): SessionProvide
       if ((e as { code?: string }).code === "ENOENT") return [];
       throw new Error("hermes sessions list falhou: " + (e as Error).message);
     }
+    const now = Date.now();
     return parseHermesSessionsList(text)
+      .filter((r) => r.workspace !== HERMES_BUTLER_WORKSPACE)
       .slice(0, limit)
-      .map((r) => existing("hermes", HERMES_RESUME, "hermes-cli", { id: r.id, title: r.title ? r.title + (r.workspace ? " · " + r.workspace : "") : r.workspace ? "(sem título) · " + r.workspace : undefined, lastActivityAt: r.lastActive }));
+      .map((r) => existing("hermes", HERMES_RESUME, "hermes-cli", { id: r.id, title: r.title ? r.title + (r.workspace ? " · " + r.workspace : "") : r.workspace ? "(sem título) · " + r.workspace : undefined, lastActivityAt: hermesLastActiveToIso(r.lastActive, now) }));
   };
 }
 
