@@ -57,7 +57,6 @@ code, .mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monos
 .hint { color: var(--paper2); font-size: 12px; margin: 8px 2px 0; }
 
 .inspector { max-height: calc(100vh - 120px); overflow: auto; display: flex; flex-direction: column; min-width: 0; }
-.quick-actions { margin: 6px 0 10px; }
 .agent-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .agent-row { border: 2px solid var(--line); background: #fffaf0; padding: 8px; }
 .agent-top { display: flex; align-items: center; gap: 8px; }
@@ -89,7 +88,6 @@ code, .mono { font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monos
 .btn.small { font-size: 12px; padding: 4px 8px; }
 .btn.ghost { background: #fff; color: var(--ink); }
 .btn.green { background: var(--green); }
-.btn.nitro { background: #f4c430; color: #1d3557; width: 100%; }
 input, select, textarea {
   font: inherit; font-size: 13px; padding: 7px 9px; border: 2px solid var(--line); background: #fff; color: var(--ink); min-width: 0;
 }

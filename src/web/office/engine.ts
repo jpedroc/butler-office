@@ -128,7 +128,7 @@ export class OfficeEngine {
           wanderT: 2 + hash(skinSeed) * 4,
         };
         this.ents.set(key, ent);
-        if (this.synced && !key.startsWith("idle:")) this.addPacket(d.target, d.kind === "nitro" ? "#ffd60a" : "#7ee8fa");
+        if (this.synced && !key.startsWith("idle:")) this.addPacket(d.target, d.avatar.accent || d.avatar.body || "#7ee8fa");
       } else {
         const moved = Math.abs(e.target.x - d.target.x) + Math.abs(e.target.y - d.target.y) > 0.5;
         Object.assign(e, { ...d, target: d.target });

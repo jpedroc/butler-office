@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { PipeRun, PipeRunStage, PipeTemplate, Project, UsageMetrics } from "../../shared/types";
 import { api, type ConnectorView } from "../api";
 import { Badge, Card } from "../ui";
+import { pipeChatExample } from "../connectorChoices";
 
 interface Props {
   projects: Project[];
@@ -388,8 +389,8 @@ export function Pipes({ projects, connectors, metrics, runs, selectedRunId, onSe
                     />
                     <select aria-label="Harness da etapa" value={s.harness} onChange={(e) => setBuilder({ ...builder, stages: builder.stages.map((x, j) => (j === i ? { ...x, harness: e.target.value } : x)) })}>
                       <option value="auto">auto</option>
-                      {connectors.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
+                      {connectors.filter((c) => c.enabled || c.id === s.harness).map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}{c.enabled ? "" : " (desativado)"}</option>
                       ))}
                     </select>
                     <label className="gate-toggle">
@@ -409,7 +410,7 @@ export function Pipes({ projects, connectors, metrics, runs, selectedRunId, onSe
           ) : (
             <div className="builder-empty">
               <p className="muted small">Monte um pipe em segundos: dê um nome, liste as etapas, escolha o harness (ou deixe em <em>auto</em>) e marque <strong>Gate humano</strong> onde você quer aprovar antes de seguir.</p>
-              <p className="muted small">Pelo chat também dá: <code>criar pipe Release: Codar @codex, Revisar @claude, Publicar @copilot com gate</code></p>
+              <p className="muted small">Pelo chat também dá: <code>{pipeChatExample(connectors)}</code></p>
               <button className="btn" onClick={() => setBuilder({ name: "", description: "", stages: [{ name: "Codar", harness: "auto", requiresApproval: false }, { name: "Revisar", harness: "auto", requiresApproval: false }] })}>+ Novo pipe</button>
             </div>
           )}

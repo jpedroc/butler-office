@@ -29,11 +29,13 @@ function HarnessPicker({ connectors, value, onChange }: { connectors: ConnectorV
   return (
     <div className="picker" role="group" aria-label="Harnesses">
       <button type="button" className={"pick" + (value === "all" ? " on" : "")} onClick={() => onChange("all")}>Todos</button>
-      {connectors.map((c) => (
-        <button key={c.id} type="button" className={"pick" + (value !== "all" && value.includes(c.id) ? " on" : "")} onClick={() => toggle(c.id)}>
-          <span className="swatch" style={{ background: c.avatar.body }} /> {c.id}
-        </button>
-      ))}
+      {connectors
+        .filter((c) => c.enabled || (value !== "all" && value.includes(c.id)))
+        .map((c) => (
+          <button key={c.id} type="button" className={"pick" + (value !== "all" && value.includes(c.id) ? " on" : "")} onClick={() => toggle(c.id)} title={c.enabled ? c.name : c.name + " (desativado)"}>
+            <span className="swatch" style={{ background: c.avatar.body }} /> {c.id}{c.enabled ? "" : " (desativado)"}
+          </button>
+        ))}
     </div>
   );
 }
