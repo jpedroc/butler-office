@@ -126,7 +126,8 @@ export function hermesSessionsProvider(opts: HermesOptions = {}): SessionProvide
     const limit = Math.max(1, Math.min(200, Math.floor(d.limit ?? HERMES_LIST_LIMIT)));
     let text: string;
     try {
-      text = await runNoShell(cli, ["sessions", "list", "--limit", String(limit)], { timeoutMs: opts.listTimeoutMs ?? HERMES_LIST_TIMEOUT_MS });
+      // +20: room for Butler-owned chats that are filtered out below
+      text = await runNoShell(cli, ["sessions", "list", "--limit", String(limit + 20)], { timeoutMs: opts.listTimeoutMs ?? HERMES_LIST_TIMEOUT_MS });
     } catch (e) {
       if ((e as { code?: string }).code === "ENOENT") return [];
       throw new Error("hermes sessions list falhou: " + (e as Error).message);
