@@ -5,6 +5,8 @@ import supertest from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/server/app";
 import { parseHermesExportJsonl } from "../src/connectors/hermes";
+import { decodeCliOutput } from "../src/connectors/base";
+import { stripWrapperHookLines } from "../src/server/bus";
 import { initBrain } from "../src/setup/initBrain";
 import request from "./authRequest";
 
@@ -130,5 +132,40 @@ describe("Read-only session history (Butler + existing Hermes)", () => {
     const { app } = await makeRealApp();
     await supertest(app).get("/api/sessions/abc12345/history").expect(401);
     await supertest(app).get("/api/history/existing/hermes/local-abcdef1234").expect(401);
+  });
+
+  it("excludes wrapper hook lines from Ver histórico messages while keeping them in the session log", async () => {
+    const hookStart = '[hermes] 🪝 wrapper sessionStart: Carregar contexto ✓ — "[butler] Carregar contexto" # butler-office:session-start';
+    const hookStop = "[hermes] 🪝 wrapper stop: Nota do projeto desatualizada? ✓ — aviso # butler-office:stop-stale-note";
+    const answer = "## Conclusão\nRoadmap priorizado.";
+    expect(stripWrapperHookLines([hookStart, answer, "🪝 stop: Nota", hookStop].join("\n"))).toBe(answer);
+
+    const { app, bus } = await makeRealApp();
+    const project = await bus.projects.create({ name: "Histórico hooks" });
+    const delegated = await bus.delegate({ projectId: project.id, prompt: "roadmap curto", harness: "hermes" });
+    await delegated.done;
+    const proj = await bus.projects.get(project.id);
+    const stored = proj.sessions.find((x) => x.id === delegated.session.id)!;
+    stored.log = [...stored.log, hookStart, hookStop];
+    stored.messages = [
+      { role: "user", text: "roadmap curto", at: stored.startedAt },
+      { role: "assistant", text: [hookStart, answer, hookStop].join("\n"), at: stored.finishedAt ?? stored.startedAt },
+    ];
+    await bus.projects.update(project.id, proj.version, () => ({ sessions: proj.sessions }));
+
+    const hist = await request(app).get("/api/history/butler/hermes/" + stored.id).expect(200);
+    const assistant = hist.body.messages.filter((m: { role: string }) => m.role === "assistant").map((m: { text: string }) => m.text).join("\n");
+    expect(assistant).toContain("Roadmap priorizado.");
+    expect(assistant).not.toMatch(/wrapper/);
+    expect(assistant).not.toContain("🪝");
+    const after = (await bus.projects.get(project.id)).sessions.find((x) => x.id === stored.id)!;
+    expect(after.log.join("\n")).toContain("wrapper sessionStart");
+    expect(after.log.join("\n")).toContain("wrapper stop");
+  });
+
+  it("decodes Windows-1252 CLI output that is not valid UTF-8", () => {
+    const cp1252 = Buffer.from([0x6e, 0xe3, 0x6f]); // não
+    expect(decodeCliOutput(cp1252)).toBe("não");
+    expect(decodeCliOutput(Buffer.from("não", "utf8"))).toBe("não");
   });
 });

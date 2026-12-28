@@ -149,21 +149,33 @@ export function killProcessTree(child: ChildProcess, platform: NodeJS.Platform =
   }, 500).unref();
 }
 
+
+/** Decode CLI bytes as UTF-8; if that yields replacement chars, fall back to Windows-1252. */
+export function decodeCliOutput(buf: Buffer): string {
+  const utf8 = new TextDecoder("utf-8").decode(buf);
+  if (!utf8.includes("\uFFFD")) return utf8;
+  try {
+    return new TextDecoder("windows-1252").decode(buf);
+  } catch {
+    return utf8;
+  }
+}
+
 /** Runs one shell command (used for wrapper hooks). */
 function runShell(command: string, cwd?: string): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, { cwd, shell: true });
-    let out = "";
+    const chunks: Buffer[] = [];
     const timer = setTimeout(() => killProcessTree(child), 30000);
-    child.stdout.on("data", (d: Buffer) => (out += d.toString()));
-    child.stderr.on("data", (d: Buffer) => (out += d.toString()));
+    child.stdout.on("data", (d: Buffer) => chunks.push(d));
+    child.stderr.on("data", (d: Buffer) => chunks.push(d));
     child.on("error", (e) => {
       clearTimeout(timer);
       resolve({ ok: false, out: String(e) });
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      resolve({ ok: code === 0, out: out.trim() });
+      resolve({ ok: code === 0, out: decodeCliOutput(Buffer.concat(chunks)).trim() });
     });
   });
 }
@@ -285,11 +297,16 @@ export class CliHarnessConnector implements HarnessConnector {
       let settled = false;
       let timedOut = false;
       let aborted = false;
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
       const finish = (ok: boolean, extra?: string) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         task.signal?.removeEventListener("abort", onAbort);
+        for (const buf of [Buffer.concat(stdoutChunks), Buffer.concat(stderrChunks)]) {
+          log.push(...decodeCliOutput(buf).replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).filter(Boolean));
+        }
         if (extra) log.push(extra);
         resolve({ taskId: task.taskId, harness: this.id, mode: "cli", ok, command, log });
       };
@@ -315,8 +332,8 @@ export class CliHarnessConnector implements HarnessConnector {
         killProcessTree(child);
         finish(false, "⏱️ Timeout após " + timeoutMs + " ms — processo encerrado.");
       }, timeoutMs);
-      child.stdout?.on("data", (d: Buffer) => log.push(...d.toString().replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).filter(Boolean)));
-      child.stderr?.on("data", (d: Buffer) => log.push(...d.toString().replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).filter(Boolean)));
+      child.stdout?.on("data", (d: Buffer) => stdoutChunks.push(d));
+      child.stderr?.on("data", (d: Buffer) => stderrChunks.push(d));
       child.on("error", (err) => finish(false, String(err)));
       child.on("exit", (code) => {
         if (timedOut || aborted) return;

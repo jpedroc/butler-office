@@ -131,6 +131,21 @@ export interface CreateHookInput {
  * the MCP endpoint. Applies gates, fires hooks, routes to harness connectors,
  * isolates parallel writers and persists state with optimistic locking.
  */
+
+/** Internal wrapper-hook lines belong in the session log, not in the conversation shown by Ver histórico. */
+export function isWrapperHookLine(line: string): boolean {
+  const t = line.trim();
+  return /^\[[^\]]+\]\s+🪝\s+wrapper\b/.test(t) || /^🪝\s+(sessionStart|stop|postToolUseFailure|preToolUse|userPromptSubmit)\b/.test(t);
+}
+
+export function stripWrapperHookLines(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !isWrapperHookLine(line))
+    .join("\n")
+    .trim();
+}
+
 export class OfficeBus {
   readonly projects: ProjectStore;
   readonly agents: JsonDirStore<Agent>;
@@ -357,7 +372,7 @@ export class OfficeBus {
     const lines = [...result.log, ...hookLines];
     await appendLine(this.sessionLog(session.id), lines.join("\n"));
     const finishedAt = now();
-    const replyText = result.log.join("\n").trim();
+    const replyText = stripWrapperHookLines(result.log.join("\n"));
     return this.patchSession(session.projectId, session.id, (s) => {
       const prevMsgs = s.messages ?? [{ role: "user" as const, text: s.task, at: s.startedAt }];
       const nextMsgs = replyText ? [...prevMsgs, { role: "assistant" as const, text: replyText, at: finishedAt }] : prevMsgs;
@@ -713,7 +728,9 @@ export class OfficeBus {
     const { project, session } = await this.findSession(sessionId);
     let messages: SessionMessage[];
     if (session.messages && session.messages.length > 0) {
-      messages = session.messages;
+      messages = session.messages
+        .map((m) => (m.role === "user" ? m : { ...m, text: stripWrapperHookLines(m.text) }))
+        .filter((m) => m.role === "user" || m.text.length > 0);
     } else {
       messages = [{ role: "user", text: session.task, at: session.startedAt }];
       const replyLogs = session.log.filter((l) => /^(✅|⚠️)\s+/.test(l));
