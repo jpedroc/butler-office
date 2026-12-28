@@ -299,8 +299,10 @@ export function buildButlerPrompt(input: { persona?: string; facts: ButlerFact[]
  */
 export function hermesButlerArgs(prompt: string, toolsets = HERMES_BUTLER_TOOLSETS, override: { provider?: string; model?: string } = {}): string[] {
   const t = toolsets && /^[A-Za-z0-9_,:-]+$/.test(toolsets) ? toolsets : HERMES_BUTLER_TOOLSETS;
-  const args = ["-z", prompt, "--ignore-rules", "-t", t];
-  if (override.provider && /^[A-Za-z0-9._-]{1,40}$/.test(override.provider)) args.push("--provider", override.provider);
+  const args = ["-z", prompt, "--ignore-rules", "-t", t, "--reasoning", "none"];
+  if (override.provider && /^[A-Za-z0-9._-]{1,40}$/.test(override.provider)) {
+    args.push("--ignore-user-config", "--provider", override.provider);
+  }
   if (override.model && /^[A-Za-z0-9._:/@-]{1,120}$/.test(override.model)) args.push("-m", override.model);
   return args;
 }

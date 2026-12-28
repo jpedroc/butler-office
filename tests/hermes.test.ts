@@ -196,7 +196,7 @@ describe("API + Butler with Hermes", () => {
     const echoed = JSON.parse(r.harness.reply!) as { argv: string[]; cwd: string };
     expect(path.basename(echoed.cwd)).toBe("hermes-butler");
     expect(echoed.argv[0]).toBe("-z");
-    expect(echoed.argv.slice(2)).toEqual(["--ignore-rules", "-t", "session_search"]);
+    expect(echoed.argv.slice(2)).toEqual(["--ignore-rules", "-t", "session_search", "--reasoning", "none"]);
     expect(echoed.argv[1]).toContain("Contrato sintético");
     expect(echoed.argv[1]).toContain("Fatos observados:");
     expect(echoed.argv[1]).toContain("Pergunta: Onde paramos e qual sessão eu retomo?");
@@ -228,9 +228,9 @@ describe("API + Butler with Hermes", () => {
     const p = buildButlerPrompt({ persona: "x".repeat(50_000), facts: [{ kind: "gap", label: "fato" }], question: "Pergunta final?" }, 24_000);
     expect(p.length).toBeLessThanOrEqual(24_000);
     expect(p).toContain("Pergunta final?");
-    expect(hermesButlerArgs("oi", "rm -rf /")).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search"]);
-    expect(hermesButlerArgs("oi", undefined, { provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search", "--provider", "nvidia", "-m", "nvidia/nemotron-3-super-120b-a12b"]);
-    expect(hermesButlerArgs("oi", undefined, { provider: "nv; rm", model: "a b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search"]);
+    expect(hermesButlerArgs("oi", "rm -rf /")).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search", "--reasoning", "none"]);
+    expect(hermesButlerArgs("oi", undefined, { provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search", "--reasoning", "none", "--ignore-user-config", "--provider", "nvidia", "-m", "nvidia/nemotron-3-super-120b-a12b"]);
+    expect(hermesButlerArgs("oi", undefined, { provider: "nv; rm", model: "a b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search", "--reasoning", "none"]);
     expect(readOnlyCliAdapter("opencode", root)).toBeUndefined();
     expect(readOnlyCliAdapter("hermes", root)?.id).toBe("hermes");
   });
