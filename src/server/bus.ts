@@ -618,6 +618,23 @@ export class OfficeBus {
     return { reply: "🤖 Criei o agente '" + a.name + "' no " + a.harness + " (" + a.capabilities.join(", ") + ").", created: { kind: "agent", item: a } };
   }
 
+  /**
+   * True when the Escritório chat message is an explicit action command (create skill/hook/gate/agent,
+   * connector, pipe, status, delegate). Anything else is conversation and, in real mode, goes to the Butler.
+   */
+  async isActionCommand(projectId: string, message: string): Promise<boolean> {
+    const msg = message?.trim() ?? "";
+    if (!msg) return false;
+    if (/^\s*(?:mordomo,?\s*)?(?:rodar|rode|roda|disparar|dispare|iniciar|inicie)\s+(?:o\s+)?pipe(?:line)?\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo)\s+(?:um\s+)?pipe(?:line)?\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo|nova)\s+(skill|hook|gate|agente|agent)\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+|um\s+)?conector\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+)?(opencode|hermes)\b/is.test(msg)) return true;
+    if (/^(status|quem est[aá]|resumo)/i.test(msg) && projectId) return true;
+    if (/^\s*(?:mordomo,?\s*)?(delegar|delegue|delega)\b/i.test(msg)) return true;
+    return false;
+  }
+
   /** Chat do Mordomo: tiny command language on top of delegate() + creator. */
   async chat(input: { projectId: string; message: string }): Promise<{ reply: string; session?: Session; created?: { kind: string; item: unknown } }> {
     const msg = input.message?.trim() ?? "";

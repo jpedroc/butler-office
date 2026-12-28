@@ -27,6 +27,8 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
     { who: "mordomo", text: "Olá! Peça uma tarefa ou diga 'criar skill/hook/gate/agente ...'." },
   ]);
   const [openLog, setOpenLog] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [pendingMsg, setPendingMsg] = useState<string | null>(null);
   const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
   useEffect(() => {
@@ -53,15 +55,21 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
 
   const sendChat = async () => {
     const msg = chat.trim();
-    if (!msg) return;
+    if (!msg || sending) return;
     setChat("");
+    setSending(true);
+    setPendingMsg(msg);
     setChatLog((l) => [...l, { who: "voce", text: msg }]);
     try {
       const r = await api.chat({ projectId: chatProject?.id ?? "", message: msg });
-      setChatLog((l) => [...l, { who: "mordomo", text: r.reply }]);
+      const reply = (r.reply ?? "").trim() || "⚠️ O Mordomo respondeu vazio.";
+      setChatLog((l) => [...l, { who: "mordomo", text: reply }]);
       refresh();
     } catch (e) {
-      setChatLog((l) => [...l, { who: "mordomo", text: "⛔ " + (e as Error).message }]);
+      setChatLog((l) => [...l, { who: "mordomo", text: "⛔ Não consegui enviar: " + (e as Error).message }]);
+    } finally {
+      setSending(false);
+      setPendingMsg(null);
     }
   };
 
@@ -231,11 +239,12 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </>
         )}
         <div className="chat">
-          <h3>💬 Comandos do Mordomo (ações) {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
+          <h3>💬 Mordomo {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
           <div className="chat-log">
-            {chatLog.slice(-5).map((m, i) => (
-              <div key={i} className={"bubble " + m.who}>{m.text}</div>
+            {chatLog.slice(-8).map((m, i) => (
+              <div key={i} className={"bubble " + m.who} style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
             ))}
+            {sending && pendingMsg && <div className="bubble mordomo">🎩 Mordomo pensando…</div>}
           </div>
           <form
             className="chat-input"
@@ -245,7 +254,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
             }}
           >
             <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="ex.: criar skill Rodar lint: antes do PR" aria-label="Mensagem para o Mordomo" />
-            <button className="btn" type="submit">Enviar</button>
+            <button className="btn" type="submit" disabled={sending}>{sending ? "…" : "Enviar"}</button>
           </form>
         </div>
       </aside>

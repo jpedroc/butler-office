@@ -283,10 +283,17 @@ export interface HarnessCliOptions {
 /** Windows caps a command line at ~32k chars; keep the one-shot prompt well below it. */
 export const MAX_ARGV_PROMPT = 24_000;
 export const HERMES_BUTLER_TOOLSETS = "session_search";
-export const HERMES_BUTLER_TIMEOUT_MS = 120_000;
+export const HERMES_BUTLER_TIMEOUT_MS = 90_000;
 
-export function buildButlerPrompt(input: { persona?: string; facts: ButlerFact[]; question: string }, max = Infinity): string {
-  const tail = "\n\nFatos observados:\n" + input.facts.map((f) => "- " + f.label).join("\n") + "\n\nPergunta: " + input.question + "\nResponda em português, separando Fatos observados de Recomendação. Modo conversa somente leitura: não execute comandos, não edite arquivos e não retome sessões.";
+/** Current local date/time, so questions like "qual a data de hoje?" are answered from the clock, not guessed. */
+export function butlerNowLine(now = new Date()): string {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+  const local = now.toLocaleString("pt-BR", { dateStyle: "full", timeStyle: "short" });
+  return "Agora (relógio desta máquina): " + local + " · fuso " + tz + " · ISO " + now.toISOString() + ".";
+}
+
+export function buildButlerPrompt(input: { persona?: string; facts: ButlerFact[]; question: string; now?: Date }, max = Infinity): string {
+  const tail = "\n\n" + butlerNowLine(input.now) + "\n\nFatos observados:\n" + input.facts.map((f) => "- " + f.label).join("\n") + "\n\nPergunta: " + input.question + "\nResponda em português, de forma direta: comece pela resposta à pergunta (use o relógio acima quando a pergunta for sobre data/hora) e depois, se útil, separe Fatos observados de Recomendação. Modo conversa somente leitura: não execute comandos, não edite arquivos e não retome sessões.";
   let persona = input.persona ?? "";
   if (persona.length + tail.length > max) persona = persona.slice(0, Math.max(0, max - tail.length - 40)) + "\n[persona truncada]";
   const full = (persona ? persona : "") + tail;

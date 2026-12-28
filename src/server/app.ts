@@ -300,7 +300,19 @@ export function createApp(opts: AppOptions) {
     "/chat",
     wrap(async (req, res) => {
       const b = (req.body ?? {}) as { projectId?: string; message?: string };
-      res.json(await bus.chat({ projectId: b.projectId ?? "", message: b.message ?? "" }));
+      const projectId = b.projectId ?? "";
+      const message = typeof b.message === "string" ? b.message : "";
+      // Real mode: the Escritório chat is also a conversation with the Butler (Hermes), unless it is an explicit action command.
+      if (mode === "real" && message.trim() && !(await bus.isActionCommand(projectId, message))) {
+        const ans = await butler.chat(message);
+        const harnessReply = ans.harness?.reply?.trim();
+        const reply = harnessReply
+          ? harnessReply
+          : "⚠️ O " + (ans.harness?.id ?? "harness") + " não respondeu: " + (ans.harness?.reason ?? "sem resposta do harness") + ".\n\n" + ans.text;
+        res.json({ reply, conversation: true, butler: ans });
+        return;
+      }
+      res.json(await bus.chat({ projectId, message }));
     }),
   );
 

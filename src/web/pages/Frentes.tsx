@@ -238,44 +238,71 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
               <div key={i} className="butler-turn">
                 <div className="bubble voce">{r.question}</div>
                 <div className="butler-answer">
-                  {r.harness?.called && r.harness.reply && (
-                    <div className="bubble mordomo" style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>
-                      <strong>🎩 Mordomo ({r.harness.id}):</strong><br />{r.harness.reply}
-                    </div>
-                  )}
-                  <h4>📋 Fatos observados</h4>
-                  <ul className="facts">
-                    {r.facts.slice(0, 8).map((f, j) => (
-                      <li key={j} className={"fact " + f.kind}>
-                        {f.kind === "session" ? (
-                          <>
-                            <b>{f.harness}</b> <span className={"origin-badge " + f.origin}>{f.origin === "existing" ? "existente" : "butler"}</span>{" "}
-                            <code>{f.sessionId?.slice(0, 13)}</code> {f.repo && <>· {f.repo}</>} {f.branch && <>· <code>{f.branch}</code></>}
-                            {f.lastObservedAt && <span className="muted"> · última atividade observada {fmt(f.lastObservedAt)}</span>}
-                          </>
+                  {(() => {
+                    const answered = !!(r.harness?.called && r.harness.reply?.trim());
+                    const why = answered
+                      ? null
+                      : r.harness?.reason ?? (r.harness?.called ? "o " + (r.harness?.id ?? "harness") + " devolveu uma resposta vazia" : "o harness do Mordomo não foi chamado");
+                    const context = (
+                      <>
+                        <h4>📋 Fatos observados</h4>
+                        <ul className="facts">
+                          {r.facts.slice(0, 8).map((f, j) => (
+                            <li key={j} className={"fact " + f.kind}>
+                              {f.kind === "session" ? (
+                                <>
+                                  <b>{f.harness}</b> <span className={"origin-badge " + f.origin}>{f.origin === "existing" ? "existente" : "butler"}</span>{" "}
+                                  <code>{f.sessionId?.slice(0, 13)}</code> {f.repo && <>· {f.repo}</>} {f.branch && <>· <code>{f.branch}</code></>}
+                                  {f.lastObservedAt && <span className="muted"> · última atividade observada {fmt(f.lastObservedAt)}</span>}
+                                </>
+                              ) : (
+                                f.label
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                        <h4>🧠 Inferência / Recomendação</h4>
+                        {r.recommendation ? (
+                          <div className="recommendation">
+                            <p>
+                              Retomar <b>{r.recommendation.harness}</b> <code>{r.recommendation.sessionId.slice(0, 13)}</code>
+                              {r.recommendation.workfront && <> na frente <b>{r.recommendation.workfront}</b></>} · confiança {r.recommendation.confidence}
+                            </p>
+                            <p className="muted small">Por quê: {r.recommendation.reason.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (m) => fmt(m))}.</p>
+                            {r.recommendation.resumeCommand && (
+                              <p className="small">
+                                Você retoma com <code>{r.recommendation.resumeCommand}</code>
+                              </p>
+                            )}
+                          </div>
                         ) : (
-                          f.label
+                          <p className="muted small">{r.text.split("Inferência / Recomendação:")[1]?.trim().split("\n")[0]}</p>
                         )}
-                      </li>
-                    ))}
-                  </ul>
-                  <h4>🧠 Inferência / Recomendação</h4>
-                  {r.recommendation ? (
-                    <div className="recommendation">
-                      <p>
-                        Retomar <b>{r.recommendation.harness}</b> <code>{r.recommendation.sessionId.slice(0, 13)}</code>
-                        {r.recommendation.workfront && <> na frente <b>{r.recommendation.workfront}</b></>} · confiança {r.recommendation.confidence}
-                      </p>
-                      <p className="muted small">Por quê: {r.recommendation.reason.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (m) => fmt(m))}.</p>
-                      {r.recommendation.resumeCommand && (
-                        <p className="small">
-                          Você retoma com <code>{r.recommendation.resumeCommand}</code>
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="muted small">{r.text.split("Inferência / Recomendação:")[1]?.trim().split("\n")[0]}</p>
-                  )}
+                      </>
+                    );
+                    return (
+                      <>
+                        {answered && (
+                          <div className="bubble mordomo butler-reply" data-testid="butler-reply" style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>
+                            <strong>🎩 Mordomo ({r.harness!.id}):</strong><br />{r.harness!.reply}
+                          </div>
+                        )}
+                        {why && (
+                          <p className="harness-warn" data-testid="butler-harness-warning" role="alert">
+                            ⚠️ O {r.harness?.id ?? "harness"} não respondeu: {why}. Abaixo estão só os fatos observados pelo Butler.
+                          </p>
+                        )}
+                        {answered ? (
+                          <details className="butler-context">
+                            <summary>📋 Contexto observado pelo Butler (fatos e recomendação)</summary>
+                            {context}
+                          </details>
+                        ) : (
+                          context
+                        )}
+                      </>
+                    );
+                  })()}
                   <p className="executed">✋ {r.executed.length === 0 ? "Nada foi executado: nenhuma sessão retomada, nenhuma tarefa delegada, nenhum repo alterado." : r.executed.join(", ")}</p>
                 </div>
               </div>
