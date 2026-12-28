@@ -3,6 +3,8 @@ import type { InboxItem, PipeRun, Project, Session } from "../../shared/types";
 import { HarnessBadge, StageDots, isActiveRun, runProgress } from "./Pipes";
 import { api, type ConnectorView } from "../api";
 import { OfficeCanvas, isActive, orderRooms } from "../office/OfficeCanvas";
+import { ChatMarkdown, splitSessionFooter } from "../components/ChatMarkdown";
+import { SessionHistoryModal, type HistoryTarget } from "../components/SessionHistoryModal";
 import { Badge, STATUS_LABEL } from "../ui";
 
 interface Props {
@@ -27,6 +29,10 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
     { who: "mordomo", text: "Olá! Peça uma tarefa ou diga 'criar skill/hook/gate/agente ...'." },
   ]);
   const [openLog, setOpenLog] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [pendingMsg, setPendingMsg] = useState<string | null>(null);
+  const [chatSessions, setChatSessions] = useState<Session[]>([]);
+  const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
   const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
   useEffect(() => {
@@ -36,8 +42,12 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
   const special = sel === "hub" || sel === "copa" || sel === "biblioteca";
-  const active = (p: Project) => p.sessions.filter(isActive).sort((a, b) => a.desk - b.desk);
-  const allActive = projects.flatMap((p) => active(p).map((s) => ({ ...s, projectName: p.name })));
+  const roomSessions = (p: Project) =>
+    [...p.sessions]
+      .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startedAt.localeCompare(a.startedAt))
+      .slice(0, 15);
+  const activeCount = (p: Project) => p.sessions.filter(isActive).length;
+  const allActive = projects.flatMap((p) => p.sessions.filter(isActive).map((s) => ({ ...s, projectName: p.name })));
   const chatProject = project ?? projects[0];
   const conn = (id: string) => connectors.find((c) => c.id === id);
 
@@ -51,17 +61,30 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
     }
   };
 
+  useEffect(() => {
+    if (!sending) return;
+    const id = setInterval(() => refresh(), 1500);
+    return () => clearInterval(id);
+  }, [sending, refresh]);
+
   const sendChat = async () => {
     const msg = chat.trim();
-    if (!msg || !chatProject) return;
+    if (!msg || sending) return;
     setChat("");
+    setSending(true);
+    setPendingMsg(msg);
     setChatLog((l) => [...l, { who: "voce", text: msg }]);
     try {
-      const r = await api.chat({ projectId: chatProject.id, message: msg });
-      setChatLog((l) => [...l, { who: "mordomo", text: r.reply }]);
+      const r = await api.chat({ projectId: chatProject?.id ?? "", message: msg });
+      const reply = (r.reply ?? "").trim() || "⚠️ O Mordomo respondeu vazio.";
+      setChatLog((l) => [...l, { who: "mordomo", text: reply }]);
+      if (r.session) setChatSessions((prev) => [r.session!, ...prev.filter((x) => x.id !== r.session!.id)].slice(0, 6));
       refresh();
     } catch (e) {
-      setChatLog((l) => [...l, { who: "mordomo", text: "⛔ " + (e as Error).message }]);
+      setChatLog((l) => [...l, { who: "mordomo", text: "⛔ Não consegui enviar: " + (e as Error).message }]);
+    } finally {
+      setSending(false);
+      setPendingMsg(null);
     }
   };
 
@@ -95,7 +118,8 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </div>
         )}
         <div className="agent-actions">
-          <button className="btn small" onClick={() => onOpenDiff(s.id)}>🔍 Ver diff</button>
+          <button className="btn small" onClick={() => setHistoryTarget({ origin: "butler", harness: s.harness, id: s.id, title: s.task })}>💬 Ver histórico</button>
+          <button className="btn small ghost" onClick={() => onOpenDiff(s.id)}>🔍 Ver diff</button>
           <button className="btn small ghost" onClick={() => setOpenLog(openLog === s.id ? null : s.id)}>
             {openLog === s.id ? "Fechar log" : "Ver log"}
           </button>
@@ -148,7 +172,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           <>
             <header className="card-head">
               <h2>🏠 {project.name}</h2>
-              <Badge tone="blue">{active(project).length} sessões ativas</Badge>
+              <Badge tone="blue">{activeCount(project)} sessões ativas</Badge>
             </header>
             {conflicts.filter((c) => c.projectId === project.id).length > 0 && (
               <div className="room-conflicts">
@@ -213,7 +237,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
                   ⚡ Delegar p/ Nitro (mobile_emulator)
                 </button>
               </div>
-              <ul className="agent-list">{active(project).length ? active(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
+              <ul className="agent-list">{roomSessions(project).length ? roomSessions(project).map((s) => sessionRow(s)) : <li className="empty">Nenhuma sessão nesta sala.</li>}</ul>
             </div>
           </>
         )}
@@ -231,12 +255,31 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </>
         )}
         <div className="chat">
-          <h3>💬 Chat do Mordomo {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
+          <h3>💬 Mordomo {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
           <div className="chat-log">
-            {chatLog.slice(-5).map((m, i) => (
-              <div key={i} className={"bubble " + m.who}>{m.text}</div>
-            ))}
+            {chatLog.slice(-8).map((m, i) => {
+              if (m.who === "voce") {
+                return (
+                  <div key={i} className="bubble voce" style={{ whiteSpace: "pre-wrap" }}>
+                    {m.text}
+                  </div>
+                );
+              }
+              const { body, footer } = splitSessionFooter(m.text);
+              return (
+                <div key={i} className="bubble mordomo">
+                  <ChatMarkdown text={body} />
+                  {footer && <div className="chat-session-footer">{footer}</div>}
+                </div>
+              );
+            })}
+            {sending && pendingMsg && <div className="bubble mordomo">🎩 Mordomo pensando…</div>}
           </div>
+          {chatSessions.length > 0 && (
+            <ul className="agent-list chat-sessions" data-testid="escritorio-chat-sessions">
+              {chatSessions.map((sess) => sessionRow(sess))}
+            </ul>
+          )}
           <form
             className="chat-input"
             onSubmit={(e) => {
@@ -244,11 +287,12 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
               void sendChat();
             }}
           >
-            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="ex.: criar skill Rodar lint: antes do PR" aria-label="Mensagem para o Mordomo" />
-            <button className="btn" type="submit">Enviar</button>
+            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="Pergunte ao Mordomo ou peça uma tarefa" aria-label="Mensagem para o Mordomo" />
+            <button className="btn" type="submit" disabled={sending}>{sending ? "…" : "Enviar"}</button>
           </form>
         </div>
       </aside>
+      <SessionHistoryModal target={historyTarget} connectors={connectors} onClose={() => setHistoryTarget(null)} />
     </div>
   );
 }

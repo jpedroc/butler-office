@@ -6,6 +6,8 @@
  * one: everything goes through this interface and the ConnectorRegistry.
  */
 import type { CanonicalHook, HookExport, HookMode, HookSyncResult } from "./hooks.js";
+import type { DiscoveredSession, DiscoverySupport } from "../shared/types.js";
+import type { DiscoveryOptions } from "./discovery.js";
 
 export type { CanonicalHook, HookExport, HookMode, HookSyncResult } from "./hooks.js";
 
@@ -53,6 +55,10 @@ export interface TaskRequest {
   branch?: string;
   /** Hooks this harness cannot run natively; the connector runs them around the CLI. */
   wrapperHooks?: CanonicalHook[];
+  /** Optional AbortSignal to kill the running CLI process tree when stopped. */
+  signal?: AbortSignal;
+  /** Optional per-task execution timeout in milliseconds. */
+  timeoutMs?: number;
 }
 
 export interface TaskResult {
@@ -84,6 +90,10 @@ export interface HarnessConnector {
   exportHooks(hooks: CanonicalHook[]): HookExport;
   /** Writes native hook config + wrapper manifest into a project/brain dir. */
   syncHooks(targetDir: string, hooks: CanonicalHook[], opts?: { dryRun?: boolean }): Promise<HookSyncResult>;
+  /** What this harness can honestly tell about sessions started outside Butler (absent = blocked). */
+  readonly discoverySupport?: DiscoverySupport;
+  /** Read-only: lists existing sessions (metadata only). Never runs the CLI or fabricates sessions. */
+  discoverSessions?(opts?: DiscoveryOptions): Promise<DiscoveredSession[]>;
 }
 
 /** Serializable view of a connector for the API / UI. */

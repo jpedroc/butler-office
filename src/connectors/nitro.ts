@@ -1,3 +1,4 @@
+import { NITRO_DISCOVERY } from "./discovery.js";
 import { CliHarnessConnector } from "./base.js";
 
 /**
@@ -14,5 +15,6 @@ export const createNitroConnector = (simulate?: boolean) =>
     exclusiveCapabilities: ["mobile_emulator", "internal_integrations"],
     avatar: { body: "#f4c430", hair: "#1d3557", accent: "#e63946", glyph: "⚡", badge: "NI" },
     buildArgs: (t) => ["run", "--task", t.prompt, ...(t.capabilities.length ? ["--cap", t.capabilities.join(",")] : [])],
+    discovery: NITRO_DISCOVERY,
     simulate,
   });

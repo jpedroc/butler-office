@@ -1,7 +1,7 @@
 // Captures the README screenshots with a real Chromium and fails on any
 // console error or failed network request.
 // Usage: npm run build && npm start (in another terminal), then:
-//   CHROME_PATH=/path/to/chrome OUT_DIR=./prints [SETUP_PROJECTS_DIR=~/projetos] npm run screenshots
+//   BUTLER_TOKEN=<token> CHROME_PATH=/path/to/chrome OUT_DIR=./prints [SETUP_PROJECTS_DIR=~/projetos] npm run screenshots
 import { chromium } from "playwright-core";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -122,6 +122,11 @@ const shots = [
 ];
 
 await page.goto(base + "/", { waitUntil: "networkidle" });
+// Auth is always on: log in with the local token (printed by the server or BUTLER_AUTH_TOKEN).
+if (!process.env.BUTLER_TOKEN) throw new Error("defina BUTLER_TOKEN");
+await page.locator("#token").fill(process.env.BUTLER_TOKEN);
+await page.getByRole("button", { name: /Entrar/ }).click();
+await page.getByRole("tab", { name: "Escritório" }).waitFor();
 // ONLY=05,06 captures just those prefixes
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
 for (const [label, file, full, ready] of shots) {

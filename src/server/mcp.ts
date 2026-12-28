@@ -2,7 +2,18 @@ import type { Request, Response } from "express";
 import type { OfficeBus } from "./bus.js";
 import { CONNECTOR_PRESETS } from "../connectors/custom.js";
 import type { CreatePipeInput } from "./pipes.js";
-import { HOOK_EVENTS, type GateTrigger, type HookEvent } from "../shared/types.js";
+import { HOOK_EVENTS, type GateTrigger, type HookEvent, type WorkfrontBoard } from "../shared/types.js";
+import { UnsafeCommandError } from "./security.js";
+import type { SessionDiscovery, WorkfrontStore } from "./workfronts.js";
+import type { ButlerService } from "./butler.js";
+
+/** Real-office services exposed to agents (read-only views + conversation). */
+export interface McpExtras {
+  workfronts: WorkfrontStore;
+  discovery: SessionDiscovery;
+  board: () => Promise<WorkfrontBoard>;
+  butler: ButlerService;
+}
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -23,10 +34,19 @@ interface ToolDef {
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const strArr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 
-export function buildTools(bus: OfficeBus): ToolDef[] {
+export function buildTools(bus: OfficeBus, extras?: McpExtras): ToolDef[] {
   const obj = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required });
   const s = { type: "string" };
+  const real: ToolDef[] = extras
+    ? [
+        { name: "list_workfronts", description: "Frentes de trabalho com sessões agrupadas (existentes + Butler) e o balde Sem vínculo. Somente leitura.", inputSchema: obj({}), handler: async () => extras.board() },
+        { name: "list_discovered_sessions", description: "Sessões descobertas (origin existing/butler, última atividade observada). Somente leitura.", inputSchema: obj({}), handler: async () => (await extras.discovery.all()).sessions },
+        { name: "discovery_report", description: "O que cada harness suporta de verdade: supported, resume_only ou blocked.", inputSchema: obj({}), handler: async () => (await extras.discovery.scan()).reports },
+        { name: "ask_butler", description: "Pergunta ao Mordomo em modo conversa (somente leitura: nunca delega nem retoma).", inputSchema: obj({ message: s }, ["message"]), handler: async (a) => extras.butler.chat(str(a.message) ?? "") },
+      ]
+    : [];
   return [
+    ...real,
     { name: "list_projects", description: "Lista projetos, versão de estado e sessões ativas.", inputSchema: obj({}), handler: async () => bus.projects.list() },
     { name: "get_project", description: "Estado de um projeto.", inputSchema: obj({ projectId: s }, ["projectId"]), handler: async (a) => bus.projects.get(str(a.projectId) ?? "") },
     {
@@ -256,6 +276,8 @@ async function handleOne(bus: OfficeBus, tools: ToolDef[], msg: JsonRpcRequest):
           const data = await tool.handler(args);
           return reply({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }], structuredContent: { result: data }, isError: false });
         } catch (err) {
+          // Shell injection in hooks is a client error: HTTP 400, not a tool-level soft failure.
+          if (err instanceof UnsafeCommandError) return { ...fail(-32602, err.message), httpStatus: 400 };
           return reply({ content: [{ type: "text", text: (err as Error).message }], isError: true });
         }
       }
@@ -268,8 +290,8 @@ async function handleOne(bus: OfficeBus, tools: ToolDef[], msg: JsonRpcRequest):
 }
 
 /** Office Bus MCP endpoint (JSON-RPC 2.0 over HTTP POST, supports batches). */
-export function mcpHandler(bus: OfficeBus) {
-  const tools = buildTools(bus);
+export function mcpHandler(bus: OfficeBus, extras?: McpExtras) {
+  const tools = buildTools(bus, extras);
   return async (req: Request, res: Response) => {
     const body: unknown = req.body;
     if (body === undefined || body === null || (typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 0 && req.headers["content-type"]?.includes("json") !== true)) {
@@ -277,13 +299,21 @@ export function mcpHandler(bus: OfficeBus) {
       return;
     }
     if (Array.isArray(body)) {
-      const out = (await Promise.all(body.map((m) => handleOne(bus, tools, m as JsonRpcRequest)))).filter((x) => x !== undefined);
+      const raw = (await Promise.all(body.map((m) => handleOne(bus, tools, m as JsonRpcRequest)))).filter((x) => x !== undefined);
+      const bad = raw.some((x) => (x as { httpStatus?: number }).httpStatus === 400);
+      const out = raw.map((x) => {
+        const { httpStatus: _h, ...rest } = x as { httpStatus?: number };
+        return rest;
+      });
       if (!out.length) res.status(202).end();
-      else res.json(out);
+      else res.status(bad ? 400 : 200).json(out);
       return;
     }
     const out = await handleOne(bus, tools, body as JsonRpcRequest);
     if (out === undefined) res.status(202).end();
-    else res.json(out);
+    else {
+      const { httpStatus, ...rest } = out as { httpStatus?: number };
+      res.status(httpStatus ?? 200).json(rest);
+    }
   };
 }

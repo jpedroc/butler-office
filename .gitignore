@@ -1,6 +1,7 @@
 node_modules/
 dist/
 demo-brain/
+.butler-data/
 .env
 .env.*
 !.env.example

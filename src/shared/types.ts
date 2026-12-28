@@ -83,6 +83,29 @@ export interface Session {
   touchedFiles?: string[];
   /** Diff review comments sent back to the agent. */
   comments?: SessionComment[];
+  /** Structured conversation turns for Butler-created sessions. */
+  messages?: SessionMessage[];
+}
+
+export interface SessionMessage {
+  role: "user" | "assistant" | "system";
+  text: string;
+  at?: string;
+}
+
+export interface SessionHistory {
+  id: string;
+  harness: string;
+  origin: "butler" | "existing";
+  title?: string;
+  projectId?: string;
+  projectName?: string;
+  status?: SessionStatus;
+  startedAt?: string;
+  lastActivityAt?: string;
+  messages: SessionMessage[];
+  source: string;
+  note?: string;
 }
 
 export interface SessionComment {
@@ -271,3 +294,191 @@ export interface PipeRun {
   createdAt: string;
   updatedAt: string;
 }
+
+/* ------------------------- Real office: vault, discovery, workfronts, butler ------------------------- */
+
+export type ButlerMode = "real" | "demo";
+
+/** How honest each harness can be about sessions it did not start. */
+export type DiscoveryStatus = "supported" | "resume_only" | "blocked";
+
+export interface DiscoverySupport {
+  status: DiscoveryStatus;
+  /** How sessions are listed (or why they are not). */
+  method: string;
+  /** e.g. "claude --resume {id}" — shown to the user, never executed by a conversation. */
+  resumeCommandTemplate?: string;
+  notes: string;
+}
+
+export type SessionOrigin = "existing" | "butler";
+/** "observed" = only a timestamp is known; never presented as "ativa". */
+export type ActivityState = "observed" | "running" | "waiting" | "finished";
+
+export interface DiscoveredSession {
+  /** Unique across harnesses: "<harness>:<id>". */
+  key: string;
+  id: string;
+  harness: string;
+  origin: SessionOrigin;
+  title?: string;
+  cwd?: string;
+  /** Main repository root (a worktree resolves to its main checkout). */
+  repoRoot?: string;
+  repoName?: string;
+  worktree?: boolean;
+  branch?: string;
+  startedAt?: string;
+  lastActivityAt?: string;
+  activityState: ActivityState;
+  activityLabel: string;
+  resumeCommand?: string;
+  /** Reader that produced it (claude-jsonl, codex-rollout, export-file, butler). */
+  source: string;
+  projectId?: string;
+}
+
+export interface HarnessDiscoveryReport {
+  harness: string;
+  name: string;
+  support: DiscoverySupport;
+  sessionsFound: number;
+  /** Directory/file read (basename only in the UI). */
+  source?: string;
+  error?: string;
+}
+
+export interface WorkfrontRepo {
+  path: string;
+  label: string;
+}
+
+export interface Workfront {
+  id: string;
+  name: string;
+  description: string;
+  repos: WorkfrontRepo[];
+  /** Explicitly linked sessions ("<harness>:<id>"). */
+  sessionKeys: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MatchedSession = DiscoveredSession & { matchReason: string };
+export type UnlinkedSession = DiscoveredSession & { reason: string; candidates: string[] };
+
+export interface WorkfrontBoard {
+  mode: ButlerMode;
+  fronts: Array<{ workfront: Workfront; sessions: MatchedSession[] }>;
+  unlinked: UnlinkedSession[];
+  generatedAt: string;
+}
+
+export type PersonaStatus =
+  | { loaded: true; sourcePath: string; sha256Short: string; bytes: number; title?: string }
+  | { loaded: false; reason: string; sourcePath?: string };
+
+export interface ButlerFact {
+  kind: "session" | "workfront" | "note" | "gap";
+  label: string;
+  sessionKey?: string;
+  sessionId?: string;
+  harness?: string;
+  origin?: SessionOrigin;
+  repo?: string;
+  branch?: string;
+  workfront?: string;
+  lastObservedAt?: string;
+}
+
+export interface ButlerRecommendation {
+  sessionKey: string;
+  sessionId: string;
+  harness: string;
+  workfront?: string;
+  reason: string;
+  resumeCommand?: string;
+  confidence: "alta" | "média" | "baixa";
+}
+
+export interface ButlerChatReply {
+  mode: "conversation";
+  readOnly: true;
+  question: string;
+  text: string;
+  facts: ButlerFact[];
+  recommendation: ButlerRecommendation | null;
+  /** Always empty: a conversation never delegates, resumes or mutates a repo. */
+  executed: string[];
+  persona: PersonaStatus;
+  harness: { id: string | null; called: boolean; reason?: string; reply?: string };
+  at: string;
+}
+
+export interface OpenedNote {
+  path: string;
+  title: string;
+  openedAt: string;
+}
+
+export interface ButlerStatus {
+  persona: PersonaStatus;
+  harness: { id: string | null; allowHarnessCall: boolean };
+  mode: "conversation";
+  readOnly: true;
+  history: number;
+  openedNotes: OpenedNote[];
+}
+
+export interface BrainNoteRef {
+  path: string;
+  title: string;
+  mtimeMs: number;
+  size: number;
+}
+
+export interface BrainSection {
+  key: string;
+  label: string;
+  dir: string;
+  kind: "index" | "projects" | "reflections" | "setup" | "other";
+  notes: BrainNoteRef[];
+}
+
+export interface BrainTree {
+  configured: boolean;
+  root?: string;
+  readOnly: true;
+  sections: BrainSection[];
+  rootNotes: BrainNoteRef[];
+  totalNotes: number;
+  truncated: boolean;
+  blockedSymlinks: number;
+  reason?: string;
+}
+
+export interface BrainNote extends BrainNoteRef {
+  content: string;
+  readOnly: true;
+}
+
+export interface SecurityStatus {
+  bindHost: string;
+  loopbackOnly: true;
+  hostCheck: true;
+  originCheck: true;
+  auth: "token";
+  tokenSource: "env" | "file" | "generated";
+  authMethod?: "bearer" | "cookie";
+  hookShellBlocked: true;
+  autoExecution: false;
+}
+
+export interface OfficeStatus {
+  mode: ButlerMode;
+  demoData: boolean;
+  brain: { configured: boolean; readOnly: boolean; root?: string; reason?: string };
+  dataDir: string;
+  security: SecurityStatus;
+}
+

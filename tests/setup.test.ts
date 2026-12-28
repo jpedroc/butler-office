@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import request from "supertest";
+import request from "./authRequest";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";

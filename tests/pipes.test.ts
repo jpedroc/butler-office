@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import request from "supertest";
+import request from "./authRequest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";

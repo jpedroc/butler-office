@@ -8,7 +8,7 @@ function arg(name: string): string | undefined {
 }
 
 const config = loadConfig();
-const dir = arg("dir") ?? config.brainDir;
+const dir = arg("dir") ?? config.stateDir;
 const withDemo = process.argv.includes("--demo") || (!arg("dir") && config.demo);
 
 const res = await initBrain(dir, { projects: withDemo ? DEMO_PROJECTS : [] });

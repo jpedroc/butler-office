@@ -1,8 +1,9 @@
+import { assertSafeHook } from "./security.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ConnectorRegistry, RouteDecision } from "../connectors/registry.js";
 import type { CanonicalHook, HookSyncResult } from "../connectors/hooks.js";
-import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type Skill } from "../shared/types.js";
+import { HOOK_EVENTS, type Agent, type Gate, type GateTrigger, type Hook, type HookEvent, type Project, type Session, type SessionHistory, type SessionMessage, type Skill } from "../shared/types.js";
 import { appendLine, ConflictError, JsonDirStore, NotFoundError, ProjectStore, SkillStore, ValidationError } from "./store.js";
 import {
   CONNECTOR_PRESETS,
@@ -65,6 +66,7 @@ export interface DelegateResponse {
 }
 
 const now = () => new Date().toISOString();
+const GENERAL_PROJECT_ID = "sessao-geral";
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 8);
 
 const FOCUS_BY_CAP: Record<string, string> = {
@@ -129,6 +131,21 @@ export interface CreateHookInput {
  * the MCP endpoint. Applies gates, fires hooks, routes to harness connectors,
  * isolates parallel writers and persists state with optimistic locking.
  */
+
+/** Internal wrapper-hook lines belong in the session log, not in the conversation shown by Ver histórico. */
+export function isWrapperHookLine(line: string): boolean {
+  const t = line.trim();
+  return /^\[[^\]]+\]\s+🪝\s+wrapper\b/.test(t) || /^🪝\s+(sessionStart|stop|postToolUseFailure|preToolUse|userPromptSubmit)\b/.test(t);
+}
+
+export function stripWrapperHookLines(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !isWrapperHookLine(line))
+    .join("\n")
+    .trim();
+}
+
 export class OfficeBus {
   readonly projects: ProjectStore;
   readonly agents: JsonDirStore<Agent>;
@@ -138,6 +155,7 @@ export class OfficeBus {
   readonly coordinator: WorktreeCoordinator;
   /** Visual development pipelines (templates + runs). */
   readonly pipes: PipeService;
+  private readonly runningControllers = new Map<string, AbortController>();
   /** Conflicts, diffs, attention inbox and usage metrics. */
   readonly insights: InsightService;
 
@@ -294,6 +312,7 @@ export class OfficeBus {
         status: waiting ? "waiting" : "running",
         desk,
         startedAt: now(),
+        messages: [{ role: "user", text: req.prompt.trim(), at: now() }],
         routeReason: decision.reason,
         assignedPort: alloc.assignedPort,
         // demo/simulation: plausible file metadata so conflicts and diffs work out of the box
@@ -329,24 +348,38 @@ export class OfficeBus {
   private async run(session: Session): Promise<Session> {
     const connector = this.registry.get(session.harness);
     if (!connector) throw new NotFoundError("Conector não registrado: " + session.harness);
-    const result = await connector.runTask({
-      taskId: session.id,
-      projectId: session.projectId,
-      prompt: session.task,
-      capabilities: session.capabilities,
-      cwd: session.worktree.startsWith("(") ? undefined : session.worktree,
-      branch: session.branch,
-      wrapperHooks: await this.hooksFor(connector.id),
-    });
+    const ac = new AbortController();
+    this.runningControllers.set(session.id, ac);
+    let result;
+    try {
+      result = await connector.runTask({
+        taskId: session.id,
+        projectId: session.projectId,
+        prompt: session.task,
+        capabilities: session.capabilities,
+        cwd: session.worktree.startsWith("(") ? undefined : session.worktree,
+        branch: session.branch,
+        wrapperHooks: await this.hooksFor(connector.id),
+        signal: ac.signal,
+      });
+    } finally {
+      this.runningControllers.delete(session.id);
+    }
     if (result.mode === "simulated" && this.opts.simulatedDelayMs) {
       await new Promise((r) => setTimeout(r, this.opts.simulatedDelayMs));
     }
     const hookLines = await this.fireHooks(result.ok ? "stop" : "postToolUseFailure", connector.id);
     const lines = [...result.log, ...hookLines];
     await appendLine(this.sessionLog(session.id), lines.join("\n"));
-    return this.patchSession(session.projectId, session.id, (s) =>
-      s.status === "running" ? { status: result.ok ? "done" : "error", finishedAt: now(), log: [...s.log, ...lines] } : { log: [...s.log, ...lines] },
-    );
+    const finishedAt = now();
+    const replyText = stripWrapperHookLines(result.log.join("\n"));
+    return this.patchSession(session.projectId, session.id, (s) => {
+      const prevMsgs = s.messages ?? [{ role: "user" as const, text: s.task, at: s.startedAt }];
+      const nextMsgs = replyText ? [...prevMsgs, { role: "assistant" as const, text: replyText, at: finishedAt }] : prevMsgs;
+      return s.status === "running"
+        ? { status: result.ok ? "done" : "error", finishedAt, log: [...s.log, ...lines], messages: nextMsgs }
+        : { log: [...s.log, ...lines], messages: nextMsgs };
+    });
   }
 
   /** Human approval for a session held by a gate. */
@@ -361,6 +394,11 @@ export class OfficeBus {
   async stop(sessionId: string): Promise<Session> {
     const { project, session } = await this.findSession(sessionId);
     if (session.status !== "running" && session.status !== "waiting") throw new ValidationError("Sessão já encerrada");
+    const ac = this.runningControllers.get(sessionId);
+    if (ac) {
+      ac.abort();
+      this.runningControllers.delete(sessionId);
+    }
     return this.patchSession(project.id, sessionId, (cur) => ({ status: "done", finishedAt: now(), log: [...cur.log, "⏹ encerrada manualmente"] }));
   }
 
@@ -501,6 +539,7 @@ export class OfficeBus {
     const event = input.event ?? "sessionStart";
     if (!HOOK_EVENTS.includes(event)) throw new ValidationError("evento inválido: " + event);
     const harnesses = this.validateHarnesses(input.harnesses);
+    assertSafeHook({ action: input.action, command: input.command });
     await this.checkSecrets((input.action ?? "") + " " + (input.command ?? ""));
     return this.hooks.create({
       name: input.name.trim(),
@@ -616,6 +655,128 @@ export class OfficeBus {
     return { reply: "🤖 Criei o agente '" + a.name + "' no " + a.harness + " (" + a.capabilities.join(", ") + ").", created: { kind: "agent", item: a } };
   }
 
+  /**
+   * Records a normal Butler session for an Escritório conversation.
+   * No linked project -> the session lives in the general "Sessão geral" project (Butler dataDir only).
+   * The harness answer is stored by finishConversationSession; nothing is delegated or edited.
+   */
+  async openConversationSession(input: { projectId?: string; message: string; preferredHarness?: string | null }): Promise<{ session: Session; project: Project; general: boolean }> {
+    const projects = await this.projects.list();
+    let project = input.projectId ? projects.find((p) => p.id === input.projectId) : undefined;
+    let general = false;
+    if (!project) {
+      general = true;
+      project = projects.find((p) => p.id === GENERAL_PROJECT_ID);
+      if (!project) {
+        try {
+          project = await this.projects.create({ name: "Sessão geral", description: "Sessões do Mordomo sem projeto vinculado." });
+        } catch (e) {
+          if (!(e instanceof ConflictError)) throw e;
+          project = (await this.projects.list()).find((p) => p.id === GENERAL_PROJECT_ID);
+        }
+        if (!project) throw new ValidationError("não consegui abrir a Sessão geral");
+      }
+    }
+    const enabled = this.registry.list().filter((c) => this.registry.isEnabled(c.id));
+    const preferred = input.preferredHarness ? enabled.find((c) => c.id === input.preferredHarness) : undefined;
+    const connector = preferred ?? enabled[0] ?? (input.preferredHarness ? this.registry.get(input.preferredHarness) : undefined) ?? this.registry.list()[0];
+    if (!connector) throw new ValidationError("nenhum harness disponível para o Mordomo");
+    const taskId = shortId();
+    let session!: Session;
+    await this.projects.mutate(project.id, (p) => {
+      const used = new Set(p.sessions.filter((x) => x.status === "running" || x.status === "waiting").map((x) => x.desk));
+      let desk = 0;
+      while (used.has(desk)) desk++;
+      session = {
+        id: taskId,
+        projectId: p.id,
+        harness: connector.id,
+        focus: "Conversa",
+        task: input.message.trim(),
+        capabilities: [],
+        branch: "(sessão normal)",
+        worktree: "(sem worktree)",
+        isolated: false,
+        status: "running",
+        desk,
+        startedAt: now(),
+        messages: [{ role: "user", text: input.message.trim(), at: now() }],
+        routeReason: general ? "sem projeto vinculado: sessão normal no " + connector.name : "conversa no projeto " + p.name + " via " + connector.name,
+        log: ["💬 Mordomo → " + connector.name + " (conversa somente leitura)" + (general ? " · sessão normal, sem projeto vinculado" : "")],
+      };
+      return { status: "active", sessions: [...p.sessions, session] };
+    });
+    return { session, project: await this.projects.get(project.id), general };
+  }
+
+  async finishConversationSession(session: Session, result: { ok: boolean; text: string }): Promise<Session> {
+    const finishedAt = now();
+    return this.patchSession(session.projectId, session.id, (cur) => {
+      const prev = cur.messages?.length ? cur.messages : [{ role: "user" as const, text: cur.task, at: cur.startedAt }];
+      return {
+        status: result.ok ? "done" : "error",
+        finishedAt,
+        log: [...cur.log, (result.ok ? "✅ " : "⚠️ ") + result.text.slice(0, 4000)],
+        messages: [...prev, { role: "assistant" as const, text: result.text, at: finishedAt }],
+      };
+    });
+  }
+
+  /** Returns structured conversation history for a Butler session, falling back to log for older sessions. */
+  async getSessionHistory(sessionId: string): Promise<SessionHistory> {
+    if (!/^[A-Za-z0-9_-]{3,80}$/.test(sessionId)) throw new ValidationError("ID de sessão inválido");
+    const { project, session } = await this.findSession(sessionId);
+    let messages: SessionMessage[];
+    if (session.messages && session.messages.length > 0) {
+      messages = session.messages
+        .map((m) => (m.role === "user" ? m : { ...m, text: stripWrapperHookLines(m.text) }))
+        .filter((m) => m.role === "user" || m.text.length > 0);
+    } else {
+      messages = [{ role: "user", text: session.task, at: session.startedAt }];
+      const replyLogs = session.log.filter((l) => /^(✅|⚠️)\s+/.test(l));
+      if (replyLogs.length > 0) {
+        for (const l of replyLogs) {
+          messages.push({ role: "assistant", text: l.replace(/^(✅|⚠️)\s+/, "").trim(), at: session.finishedAt ?? session.startedAt });
+        }
+      } else {
+        const extra = session.log.filter((l) => !/^(💬|📨)\s+Mordomo\s+→/.test(l));
+        if (extra.length > 0) {
+          messages.push({ role: "system", text: extra.join("\n"), at: session.finishedAt ?? session.startedAt });
+        }
+      }
+    }
+    return {
+      id: session.id,
+      harness: session.harness,
+      origin: "butler",
+      title: session.task,
+      projectId: project.id,
+      projectName: project.name,
+      status: session.status,
+      startedAt: session.startedAt,
+      lastActivityAt: session.finishedAt ?? session.startedAt,
+      messages,
+      source: session.messages?.length ? "butler-messages" : "butler-log",
+    };
+  }
+
+  /**
+   * True when the Escritório chat message is an explicit action command (create skill/hook/gate/agent,
+   * connector, pipe, status, delegate). Anything else is conversation and, in real mode, goes to the Butler.
+   */
+  async isActionCommand(projectId: string, message: string): Promise<boolean> {
+    const msg = message?.trim() ?? "";
+    if (!msg) return false;
+    if (/^\s*(?:mordomo,?\s*)?(?:rodar|rode|roda|disparar|dispare|iniciar|inicie)\s+(?:o\s+)?pipe(?:line)?\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo)\s+(?:um\s+)?pipe(?:line)?\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|novo|nova)\s+(skill|hook|gate|agente|agent)\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:criar|crie|cria|plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+|um\s+)?conector\s+/is.test(msg)) return true;
+    if (/^\s*(?:mordomo,?\s*)?(?:plugar|plugue|pluga|adicionar|adicione|registrar|registre)\s+(?:o\s+)?(opencode|hermes)\b/is.test(msg)) return true;
+    if (/^(status|quem est[aá]|resumo)/i.test(msg) && projectId) return true;
+    if (/^\s*(?:mordomo,?\s*)?(delegar|delegue|delega)\b/i.test(msg)) return true;
+    return false;
+  }
+
   /** Chat do Mordomo: tiny command language on top of delegate() + creator. */
   async chat(input: { projectId: string; message: string }): Promise<{ reply: string; session?: Session; created?: { kind: string; item: unknown } }> {
     const msg = input.message?.trim() ?? "";
@@ -624,6 +785,12 @@ export class OfficeBus {
     if (piped) return { reply: piped.reply, created: piped.created ?? (piped.run ? { kind: "pipe_run", item: piped.run } : undefined) };
     const created = await this.handleCreateCommand(msg);
     if (created) return created;
+    if (!input.projectId) {
+      return {
+        reply:
+          "Nenhum projeto cadastrado ainda para delegar tarefas. Cadastre um projeto em Projetos & Conectores, use a aba Frentes & Mordomo para conversar, ou mande comandos globais como 'criar skill ...' ou 'plugar opencode'.",
+      };
+    }
     const project = await this.projects.get(input.projectId);
     if (/^(status|quem est[aá]|resumo)/i.test(msg)) {
       const active = project.sessions.filter((s) => s.status === "running" || s.status === "waiting");

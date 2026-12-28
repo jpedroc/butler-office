@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import request from "supertest";
+import request from "./authRequest";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createDefaultRegistry } from "../src/connectors";

@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import request from "supertest";
+import request from "./authRequest";
 import type { Express } from "express";
 import { createApp } from "../src/server/app";
 import { tempBrain } from "./helpers";

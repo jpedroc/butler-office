@@ -13,7 +13,7 @@ const arg = (name: string) => {
 const config = loadConfig();
 const dir = path.resolve(arg("dir") ?? process.cwd());
 // Hooks come from the brain: --brain, or the target itself if it is a brain, or the configured brain.
-const brain = arg("brain") ?? (existsSync(path.join(dir, "06-Setup", "hooks")) ? dir : config.brainDir);
+const brain = arg("brain") ?? (existsSync(path.join(dir, "06-Setup", "hooks")) ? dir : config.stateDir);
 const harnesses = arg("harness")?.split(",").map((s) => s.trim()).filter(Boolean);
 
 const bus = new OfficeBus(path.resolve(brain), createRegistry({ brainDir: path.resolve(brain), configDefs: config.connectors }).registry);
