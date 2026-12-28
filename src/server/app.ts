@@ -304,11 +304,19 @@ export function createApp(opts: AppOptions) {
     }),
   );
 
-  // Connectors
+  // Connectors — in real mode, disable connectors whose CLI is not installed on this machine (once per boot)
+  let realConnectorsSynced = false;
   api.get(
     "/connectors",
     wrap(async (_req, res) => {
-      const list = await Promise.all(registry.list().map(async (c) => ({ ...registry.info(c.id)!, health: await c.checkHealth() })));
+      const healths = await Promise.all(registry.list().map(async (c) => ({ c, health: await c.checkHealth() })));
+      if (mode === "real" && !realConnectorsSynced) {
+        realConnectorsSynced = true;
+        for (const { c, health } of healths) {
+          if (health.mode !== "cli") registry.setEnabled(c.id, false);
+        }
+      }
+      const list = healths.map(({ c, health }) => ({ ...registry.info(c.id)!, health }));
       res.json(list);
     }),
   );

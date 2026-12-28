@@ -33,6 +33,7 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
   const [log, setLog] = useState<ButlerChatReply[]>([]);
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
+  const [pendingQ, setPendingQ] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ name: "", repos: "" });
 
@@ -59,14 +60,16 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
     const m = msg.trim();
     if (!m) return;
     setAsking(true);
+    setPendingQ(m);
     setQuestion("");
     try {
       const r = await api.butlerChat(m);
-      setLog((l) => [...l.slice(-3), r]);
+      setLog((l) => [...l.slice(-5), r]);
     } catch (e) {
       notify((e as Error).message, true);
     } finally {
       setAsking(false);
+      setPendingQ(null);
     }
   };
 
@@ -235,6 +238,11 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
               <div key={i} className="butler-turn">
                 <div className="bubble voce">{r.question}</div>
                 <div className="butler-answer">
+                  {r.harness?.called && r.harness.reply && (
+                    <div className="bubble mordomo" style={{ whiteSpace: "pre-wrap", marginBottom: 8 }}>
+                      <strong>🎩 Mordomo ({r.harness.id}):</strong><br />{r.harness.reply}
+                    </div>
+                  )}
                   <h4>📋 Fatos observados</h4>
                   <ul className="facts">
                     {r.facts.slice(0, 8).map((f, j) => (
@@ -272,6 +280,12 @@ export function Frentes({ connectors, status, notify, onOpenAcervo }: Props) {
                 </div>
               </div>
             ))}
+            {asking && pendingQ && (
+              <div className="butler-turn">
+                <div className="bubble voce">{pendingQ}</div>
+                <div className="bubble mordomo">🎩 Mordomo pensando{butler?.harness ? " via " + butler.harness : ""}…</div>
+              </div>
+            )}
           </div>
           <form
             className="chat-input"
