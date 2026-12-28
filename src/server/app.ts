@@ -304,12 +304,22 @@ export function createApp(opts: AppOptions) {
       const message = typeof b.message === "string" ? b.message : "";
       // Real mode: the Escritório chat is also a conversation with the Butler (Hermes), unless it is an explicit action command.
       if (mode === "real" && message.trim() && !(await bus.isActionCommand(projectId, message))) {
-        const ans = await butler.chat(message);
+        const opened = await bus.openConversationSession({ projectId, message, preferredHarness: opts.butler?.harness ?? null });
+        let ans;
+        try {
+          ans = await butler.chat(message);
+        } catch (e) {
+          await bus.finishConversationSession(opened.session, { ok: false, text: (e as Error).message });
+          throw e;
+        }
         const harnessReply = ans.harness?.reply?.trim();
-        const reply = harnessReply
+        const answer = harnessReply
           ? harnessReply
           : "⚠️ O " + (ans.harness?.id ?? "harness") + " não respondeu: " + (ans.harness?.reason ?? "sem resposta do harness") + ".\n\n" + ans.text;
-        res.json({ reply, conversation: true, butler: ans });
+        const session = await bus.finishConversationSession(opened.session, { ok: !!harnessReply, text: answer });
+        const where = opened.general ? "sessão normal (sem projeto vinculado)" : "sessão no projeto " + opened.project.name;
+        const reply = answer + "\n\n🗂️ Abri a " + where + " · " + session.harness + " · " + session.id + " · " + (session.status === "done" ? "concluída" : "erro") + ".";
+        res.json({ reply, conversation: true, butler: ans, session, general: opened.general });
         return;
       }
       res.json(await bus.chat({ projectId, message }));
@@ -526,8 +536,15 @@ export function createApp(opts: AppOptions) {
   });
 
   if (opts.webDir && existsSync(opts.webDir)) {
-    app.use(express.static(opts.webDir));
-    app.get(/^\/(?!api|mcp).*/, (_req, res) => res.sendFile(path.join(opts.webDir!, "index.html")));
+    app.use(express.static(opts.webDir, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("index.html")) res.setHeader("Cache-Control", "no-store");
+      },
+    }));
+    app.get(/^\/(?!api|mcp).*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.sendFile(path.join(opts.webDir!, "index.html"));
+    });
   }
 
   // Errors → HTTP status

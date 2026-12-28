@@ -62,4 +62,30 @@ describe("Butler prompt clock + Escritório conversation in real mode", () => {
     expect(r.body.reply).toMatch(/Criei a skill/);
     expect(r.body.reply).not.toContain("NAO DEVERIA RESPONDER");
   });
+
+  it("opens a normal general session when Escritório chat has no linked project", async () => {
+    const { app } = await realApp(async (q) => "REST em duas linhas. Pergunta: " + q);
+    const r = await request(app).post("/api/chat").send({ projectId: "", message: "me explica o que é REST em 2 linhas" }).expect(200);
+    expect(r.body.conversation).toBe(true);
+    expect(r.body.general).toBe(true);
+    expect(r.body.reply).toContain("REST em duas linhas");
+    expect(r.body.session).toMatchObject({ harness: "hermes", focus: "Conversa", status: "done", projectId: "sessao-geral" });
+    expect(r.body.reply).toContain(r.body.session.id);
+    const projects = (await request(app).get("/api/projects").expect(200)).body as { id: string; name: string; sessions: { id: string; task: string; status: string }[] }[];
+    const geral = projects.find((p) => p.id === "sessao-geral");
+    expect(geral?.name).toBe("Sessão geral");
+    expect(geral?.sessions.some((s) => s.id === r.body.session.id && s.task.includes("REST") && s.status === "done")).toBe(true);
+  });
+
+  it("serves index.html with Cache-Control no-store", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const web = mkdtempSync(path.join(os.tmpdir(), "butler-cache-web-"));
+    mkdirSync(web, { recursive: true });
+    writeFileSync(path.join(web, "index.html"), "<!doctype html><title>x</title>");
+    const data = mkdtempSync(path.join(os.tmpdir(), "butler-cache-"));
+    await initBrain(data, { projects: [], setupOnly: true });
+    const { app } = await createApp({ brainDir: data, mode: "real", vaultDir: null, dataDir: data, webDir: web, simulate: true });
+    const res = await request(app).get("/").expect(200);
+    expect(String(res.headers["cache-control"])).toMatch(/no-store/);
+  });
 });

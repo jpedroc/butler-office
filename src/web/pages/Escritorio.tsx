@@ -29,6 +29,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const [openLog, setOpenLog] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
+  const [chatSessions, setChatSessions] = useState<Session[]>([]);
   const [spawn, setSpawn] = useState({ focus: "Back", harness: "nitro" });
 
   useEffect(() => {
@@ -38,7 +39,10 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
   const sel = selected ?? orderRooms(projects)[0]?.id ?? null;
   const project = projects.find((p) => p.id === sel);
   const special = sel === "hub" || sel === "copa" || sel === "biblioteca";
-  const active = (p: Project) => p.sessions.filter(isActive).sort((a, b) => a.desk - b.desk);
+  const active = (p: Project) =>
+    [...p.sessions]
+      .sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startedAt.localeCompare(a.startedAt))
+      .slice(0, 8);
   const allActive = projects.flatMap((p) => active(p).map((s) => ({ ...s, projectName: p.name })));
   const chatProject = project ?? projects[0];
   const conn = (id: string) => connectors.find((c) => c.id === id);
@@ -53,6 +57,12 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
     }
   };
 
+  useEffect(() => {
+    if (!sending) return;
+    const id = setInterval(() => refresh(), 1500);
+    return () => clearInterval(id);
+  }, [sending, refresh]);
+
   const sendChat = async () => {
     const msg = chat.trim();
     if (!msg || sending) return;
@@ -64,6 +74,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
       const r = await api.chat({ projectId: chatProject?.id ?? "", message: msg });
       const reply = (r.reply ?? "").trim() || "⚠️ O Mordomo respondeu vazio.";
       setChatLog((l) => [...l, { who: "mordomo", text: reply }]);
+      if (r.session) setChatSessions((prev) => [r.session!, ...prev.filter((x) => x.id !== r.session!.id)].slice(0, 6));
       refresh();
     } catch (e) {
       setChatLog((l) => [...l, { who: "mordomo", text: "⛔ Não consegui enviar: " + (e as Error).message }]);
@@ -246,6 +257,11 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
             ))}
             {sending && pendingMsg && <div className="bubble mordomo">🎩 Mordomo pensando…</div>}
           </div>
+          {chatSessions.length > 0 && (
+            <ul className="agent-list chat-sessions" data-testid="escritorio-chat-sessions">
+              {chatSessions.map((sess) => sessionRow(sess))}
+            </ul>
+          )}
           <form
             className="chat-input"
             onSubmit={(e) => {
@@ -253,7 +269,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
               void sendChat();
             }}
           >
-            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="ex.: criar skill Rodar lint: antes do PR" aria-label="Mensagem para o Mordomo" />
+            <input value={chat} onChange={(e) => setChat(e.target.value)} placeholder="Pergunte ao Mordomo ou peça uma tarefa" aria-label="Mensagem para o Mordomo" />
             <button className="btn" type="submit" disabled={sending}>{sending ? "…" : "Enviar"}</button>
           </form>
         </div>

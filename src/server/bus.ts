@@ -66,6 +66,7 @@ export interface DelegateResponse {
 }
 
 const now = () => new Date().toISOString();
+const GENERAL_PROJECT_ID = "sessao-geral";
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 8);
 
 const FOCUS_BY_CAP: Record<string, string> = {
@@ -616,6 +617,67 @@ export class OfficeBus {
     const ids = this.mentionedHarnesses(head);
     const a = await this.createAgent({ name: clean(head) || head, role: tail, harness: ids[0], capabilities: inferCapabilities(tail || head) });
     return { reply: "🤖 Criei o agente '" + a.name + "' no " + a.harness + " (" + a.capabilities.join(", ") + ").", created: { kind: "agent", item: a } };
+  }
+
+  /**
+   * Records a normal Butler session for an Escritório conversation.
+   * No linked project -> the session lives in the general "Sessão geral" project (Butler dataDir only).
+   * The harness answer is stored by finishConversationSession; nothing is delegated or edited.
+   */
+  async openConversationSession(input: { projectId?: string; message: string; preferredHarness?: string | null }): Promise<{ session: Session; project: Project; general: boolean }> {
+    const projects = await this.projects.list();
+    let project = input.projectId ? projects.find((p) => p.id === input.projectId) : undefined;
+    let general = false;
+    if (!project) {
+      general = true;
+      project = projects.find((p) => p.id === GENERAL_PROJECT_ID);
+      if (!project) {
+        try {
+          project = await this.projects.create({ name: "Sessão geral", description: "Sessões do Mordomo sem projeto vinculado." });
+        } catch (e) {
+          if (!(e instanceof ConflictError)) throw e;
+          project = (await this.projects.list()).find((p) => p.id === GENERAL_PROJECT_ID);
+        }
+        if (!project) throw new ValidationError("não consegui abrir a Sessão geral");
+      }
+    }
+    const enabled = this.registry.list().filter((c) => this.registry.isEnabled(c.id));
+    const preferred = input.preferredHarness ? enabled.find((c) => c.id === input.preferredHarness) : undefined;
+    const connector = preferred ?? enabled[0] ?? (input.preferredHarness ? this.registry.get(input.preferredHarness) : undefined) ?? this.registry.list()[0];
+    if (!connector) throw new ValidationError("nenhum harness disponível para o Mordomo");
+    const taskId = shortId();
+    let session!: Session;
+    await this.projects.mutate(project.id, (p) => {
+      const used = new Set(p.sessions.filter((x) => x.status === "running" || x.status === "waiting").map((x) => x.desk));
+      let desk = 0;
+      while (used.has(desk)) desk++;
+      session = {
+        id: taskId,
+        projectId: p.id,
+        harness: connector.id,
+        focus: "Conversa",
+        task: input.message.trim(),
+        capabilities: [],
+        branch: "(sessão normal)",
+        worktree: "(sem worktree)",
+        isolated: false,
+        status: "running",
+        desk,
+        startedAt: now(),
+        routeReason: general ? "sem projeto vinculado: sessão normal no " + connector.name : "conversa no projeto " + p.name + " via " + connector.name,
+        log: ["💬 Mordomo → " + connector.name + " (conversa somente leitura)" + (general ? " · sessão normal, sem projeto vinculado" : "")],
+      };
+      return { status: "active", sessions: [...p.sessions, session] };
+    });
+    return { session, project: await this.projects.get(project.id), general };
+  }
+
+  async finishConversationSession(session: Session, result: { ok: boolean; text: string }): Promise<Session> {
+    return this.patchSession(session.projectId, session.id, (cur) => ({
+      status: result.ok ? "done" : "error",
+      finishedAt: now(),
+      log: [...cur.log, (result.ok ? "✅ " : "⚠️ ") + result.text.slice(0, 4000)],
+    }));
   }
 
   /**
