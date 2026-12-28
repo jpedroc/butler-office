@@ -14,7 +14,7 @@ export interface ButlerPersonaConfig {
 }
 
 /** Per-harness CLI settings (e.g. harnesses.hermes.cliCommand). */
-export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string }>;
+export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string; provider?: string; model?: string }>;
 
 export type DiscoveryConfig = Record<string, { dir?: string; exportFile?: string; limit?: number }>;
 
@@ -68,7 +68,7 @@ interface FileConfig {
   connectors?: unknown[];
   butler?: { personaFile?: string; harness?: string; allowHarnessCall?: boolean };
   discovery?: DiscoveryConfig;
-  harnesses?: Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string } | null>;
+  harnesses?: Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string; provider?: string; model?: string } | null>;
 }
 
 export function loadConfig(cwd = process.cwd()): ButlerConfig {
@@ -113,6 +113,9 @@ export function loadConfig(cwd = process.cwd()): ButlerConfig {
       ...(o.enabled === false ? { enabled: false } : {}),
       ...(Number(o.timeoutMs) > 0 ? { timeoutMs: Math.min(600_000, Number(o.timeoutMs)) } : {}),
       ...(typeof o.toolsets === "string" && /^[A-Za-z0-9_,:-]*$/.test(o.toolsets) ? { toolsets: o.toolsets } : {}),
+      // Per-invocation provider/model override (e.g. Hermes --provider nvidia -m <model>); never changes the harness config.
+      ...(typeof o.provider === "string" && /^[A-Za-z0-9._-]{1,40}$/.test(o.provider) ? { provider: o.provider } : {}),
+      ...(typeof o.model === "string" && /^[A-Za-z0-9._:/@-]{1,120}$/.test(o.model) ? { model: o.model } : {}),
     };
   }
   if (process.env.BUTLER_HERMES_CLI) harnesses.hermes = { ...harnesses.hermes, cliCommand: resolveP(process.env.BUTLER_HERMES_CLI) };

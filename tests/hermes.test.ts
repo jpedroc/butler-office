@@ -118,9 +118,9 @@ describe("Hermes connector + discovery", () => {
 
   it("config: harnesses.hermes.cliCommand is read from butler-office.config.yaml", () => {
     const dir = mkdtempSync(path.join(root, "cfg-"));
-    writeFileSync(path.join(dir, "butler-office.config.yaml"), "mode: real\nbutler:\n  harness: hermes\n  allowHarnessCall: true\nharnesses:\n  hermes:\n    cliCommand: " + fakeHermes + "\n    timeoutMs: 90000\n    toolsets: session_search\n");
+    writeFileSync(path.join(dir, "butler-office.config.yaml"), "mode: real\nbutler:\n  harness: hermes\n  allowHarnessCall: true\nharnesses:\n  hermes:\n    cliCommand: " + fakeHermes + "\n    timeoutMs: 90000\n    toolsets: session_search\n    provider: nvidia\n    model: nvidia/nemotron-3-super-120b-a12b\n");
     const cfg = loadConfig(dir);
-    expect(cfg.harnesses.hermes).toEqual({ cliCommand: fakeHermes, timeoutMs: 90000, toolsets: "session_search" });
+    expect(cfg.harnesses.hermes).toEqual({ cliCommand: fakeHermes, timeoutMs: 90000, toolsets: "session_search", provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b" });
     expect(cfg.butler).toMatchObject({ harness: "hermes", allowHarnessCall: true });
   });
 });
@@ -192,6 +192,8 @@ describe("API + Butler with Hermes", () => {
     expect(p.length).toBeLessThanOrEqual(24_000);
     expect(p).toContain("Pergunta final?");
     expect(hermesButlerArgs("oi", "rm -rf /")).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search"]);
+    expect(hermesButlerArgs("oi", undefined, { provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search", "--provider", "nvidia", "-m", "nvidia/nemotron-3-super-120b-a12b"]);
+    expect(hermesButlerArgs("oi", undefined, { provider: "nv; rm", model: "a b" })).toEqual(["-z", "oi", "--ignore-rules", "-t", "session_search"]);
     expect(readOnlyCliAdapter("opencode", root)).toBeUndefined();
     expect(readOnlyCliAdapter("hermes", root)?.id).toBe("hermes");
   });

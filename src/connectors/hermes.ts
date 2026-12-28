@@ -62,7 +62,7 @@ export function parseHermesSessionsList(text: string): HermesSessionRow[] {
 /** Runs a binary WITHOUT a shell; resolves stdout or rejects with a short reason. ENOENT -> code "ENOENT". */
 export function runNoShell(cmd: string, args: string[], opts: { timeoutMs: number; cwd?: string; maxBytes?: number }): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       cmd,
       args,
       { shell: false, windowsHide: true, timeout: opts.timeoutMs, maxBuffer: opts.maxBytes ?? 4 * 1024 * 1024, encoding: "utf8", ...(opts.cwd ? { cwd: opts.cwd } : {}), env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", NO_COLOR: "1" } },
@@ -78,6 +78,8 @@ export function runNoShell(cmd: string, args: string[], opts: { timeoutMs: numbe
         resolve(String(stdout ?? ""));
       },
     );
+    // Never leave stdin open: CLIs may wait for piped input when stdin is not a TTY.
+    child.stdin?.end();
   });
 }
 

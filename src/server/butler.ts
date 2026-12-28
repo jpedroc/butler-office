@@ -275,6 +275,9 @@ export interface HarnessCliOptions {
   timeoutMs?: number;
   /** Hermes only: toolsets allowed in conversation (default "session_search", read-only). */
   toolsets?: string;
+  /** Hermes only: per-invocation provider/model (--provider / -m), e.g. nvidia + nvidia/nemotron-3-super-120b-a12b. */
+  provider?: string;
+  model?: string;
 }
 
 /** Windows caps a command line at ~32k chars; keep the one-shot prompt well below it. */
@@ -294,9 +297,12 @@ export function buildButlerPrompt(input: { persona?: string; facts: ButlerFact[]
  * Hermes argv for the Butler: one-shot (-z prints only the final answer), --ignore-rules
  * (no AGENTS.md/memory/skills auto-injection) and a read-only toolset (-t).
  */
-export function hermesButlerArgs(prompt: string, toolsets = HERMES_BUTLER_TOOLSETS): string[] {
+export function hermesButlerArgs(prompt: string, toolsets = HERMES_BUTLER_TOOLSETS, override: { provider?: string; model?: string } = {}): string[] {
   const t = toolsets && /^[A-Za-z0-9_,:-]+$/.test(toolsets) ? toolsets : HERMES_BUTLER_TOOLSETS;
-  return ["-z", prompt, "--ignore-rules", "-t", t];
+  const args = ["-z", prompt, "--ignore-rules", "-t", t];
+  if (override.provider && /^[A-Za-z0-9._-]{1,40}$/.test(override.provider)) args.push("--provider", override.provider);
+  if (override.model && /^[A-Za-z0-9._:/@-]{1,120}$/.test(override.model)) args.push("-m", override.model);
+  return args;
 }
 
 /**
@@ -315,7 +321,7 @@ export function readOnlyCliAdapter(harness: string, cwd: string, cli: HarnessCli
         if (path.isAbsolute(bin) && !existsSync(bin)) throw new Error("hermes não encontrado em " + bin);
         let out: string;
         try {
-          out = await runNoShell(bin, hermesButlerArgs(buildButlerPrompt(input, MAX_ARGV_PROMPT), cli.toolsets), { timeoutMs, cwd });
+          out = await runNoShell(bin, hermesButlerArgs(buildButlerPrompt(input, MAX_ARGV_PROMPT), cli.toolsets, { provider: cli.provider, model: cli.model }), { timeoutMs, cwd });
         } catch (e) {
           if ((e as { code?: string }).code === "ENOENT") throw new Error("hermes não instalado/encontrado no PATH (configure harnesses.hermes.cliCommand)");
           throw new Error("hermes: " + (e as Error).message);

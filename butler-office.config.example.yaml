@@ -38,6 +38,8 @@ butler:
 #     cliCommand: "C:/Users/<você>/AppData/Local/hermes/bin/hermes.exe"   # ou só "hermes" se estiver no PATH
 #     timeoutMs: 120000          # tempo máximo da resposta do Mordomo via Hermes
 #     toolsets: session_search   # ferramentas liberadas na conversa (somente leitura)
+#     provider: nvidia           # opcional: força o provedor só nas chamadas do Mordomo (--provider)
+#     model: nvidia/nemotron-3-super-120b-a12b   # opcional (-m); não altera o config do Hermes
 
 # Descoberta de sessões existentes (somente metadados; sem CLI, sem login).
 # Sem configuração, usa os padrões de cada CLI (~/.claude/projects, ~/.codex/sessions).

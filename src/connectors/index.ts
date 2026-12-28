@@ -24,7 +24,7 @@ export const BUILTIN_CONNECTORS = {
 } as const;
 
 /** Per-harness CLI settings from butler-office.config.yaml ("harnesses:"). */
-export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string }>;
+export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string; provider?: string; model?: string }>;
 
 /**
  * First-class connectors registered on demand (not part of the five defaults, so a
