@@ -1,12 +1,12 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { CONNECTOR_PRESETS, createDefaultRegistry, registerDeclarativeConnectors, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
+import { CONNECTOR_PRESETS, createDefaultRegistry, registerDeclarativeConnectors, registerOptionalBuiltins, RoutingError, type ConnectorRegistry } from "../connectors/index.js";
 import { HOOK_EVENTS, type Agent, type ButlerMode, type Gate, type Hook, type OfficeStatus, type SecurityStatus, type SkillStatus } from "../shared/types.js";
 import type { SessionProvider } from "../connectors/discovery.js";
 import { BrainReader } from "./brainReader.js";
 import { ButlerService, type ButlerHarnessAdapter } from "./butler.js";
-import type { ButlerPersonaConfig, DiscoveryConfig } from "./config.js";
+import type { ButlerPersonaConfig, DiscoveryConfig, HarnessesConfig } from "./config.js";
 import {
   assertSafeHook,
   clearSessionCookie,
@@ -44,6 +44,8 @@ export interface AppOptions {
   bindHost?: string;
   butler?: Partial<ButlerPersonaConfig> & { adapter?: ButlerHarnessAdapter };
   discovery?: DiscoveryConfig;
+  /** harnesses: per-harness CLI settings (Hermes path, Butler timeout). */
+  harnesses?: HarnessesConfig;
   /** Test injection: per-harness session providers. */
   sessionProviders?: Record<string, SessionProvider>;
   registry?: ConnectorRegistry;
@@ -106,6 +108,8 @@ function crudRoutes<T extends { id: string; enabled: boolean; name: string }>(
 
 export function createApp(opts: AppOptions) {
   const registry = opts.registry ?? createDefaultRegistry({ simulate: opts.simulate });
+  // first-class optional connectors (Hermes) before zero-code ones, so the real one wins
+  registerOptionalBuiltins(registry, { harnesses: opts.harnesses, butlerHarness: opts.butler?.harness, simulate: opts.simulate });
   // zero-code connectors: config first, then <brain>/06-Setup/connectors/*.json
   const declarative = registerDeclarativeConnectors(registry, { brainDir: opts.brainDir, configDefs: opts.configConnectors, simulate: opts.simulate });
   for (const err of declarative.errors) console.warn("[connectors] ignorado: " + err);
@@ -125,6 +129,7 @@ export function createApp(opts: AppOptions) {
     harness: opts.butler?.harness,
     allowHarnessCall: opts.butler?.allowHarnessCall === true,
     adapter: opts.butler?.adapter,
+    ...(opts.butler?.harness && opts.harnesses?.[opts.butler.harness] ? { harnessCli: opts.harnesses[opts.butler.harness] } : {}),
     board: async () => buildBoard(mode, await workfronts.list(), (await discovery.all()).sessions),
   });
   const app = express();

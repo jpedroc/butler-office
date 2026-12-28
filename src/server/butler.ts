@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { runNoShell } from "../connectors/hermes.js";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -46,6 +47,8 @@ export interface ButlerOptions {
   allowHarnessCall?: boolean;
   /** Test/advanced injection; otherwise a read-only CLI adapter is built when allowed. */
   adapter?: ButlerHarnessAdapter;
+  /** CLI settings of the fixed harness (harnesses.<id>: cliCommand, timeoutMs, toolsets). */
+  harnessCli?: HarnessCliOptions;
   board: () => Promise<WorkfrontBoard>;
 }
 
@@ -104,7 +107,7 @@ export class ButlerService {
 
   constructor(private readonly opts: ButlerOptions) {
     this.file = path.join(opts.dataDir, "butler-chat.json");
-    if (opts.allowHarnessCall && opts.harness) this.adapter = opts.adapter ?? readOnlyCliAdapter(opts.harness, opts.dataDir);
+    if (opts.allowHarnessCall && opts.harness) this.adapter = opts.adapter ?? readOnlyCliAdapter(opts.harness, opts.dataDir, opts.harnessCli);
   }
 
   persona() {
@@ -267,23 +270,74 @@ function compose(wantsResume: boolean, facts: ButlerFact[], rec: ButlerRecommend
 
 /* --------------------- optional read-only harness adapter --------------------- */
 
+export interface HarnessCliOptions {
+  cliCommand?: string;
+  timeoutMs?: number;
+  /** Hermes only: toolsets allowed in conversation (default "session_search", read-only). */
+  toolsets?: string;
+}
+
+/** Windows caps a command line at ~32k chars; keep the one-shot prompt well below it. */
+export const MAX_ARGV_PROMPT = 24_000;
+export const HERMES_BUTLER_TOOLSETS = "session_search";
+export const HERMES_BUTLER_TIMEOUT_MS = 120_000;
+
+export function buildButlerPrompt(input: { persona?: string; facts: ButlerFact[]; question: string }, max = Infinity): string {
+  const tail = "\n\nFatos observados:\n" + input.facts.map((f) => "- " + f.label).join("\n") + "\n\nPergunta: " + input.question + "\nResponda em português, separando Fatos observados de Recomendação. Modo conversa somente leitura: não execute comandos, não edite arquivos e não retome sessões.";
+  let persona = input.persona ?? "";
+  if (persona.length + tail.length > max) persona = persona.slice(0, Math.max(0, max - tail.length - 40)) + "\n[persona truncada]";
+  const full = (persona ? persona : "") + tail;
+  return full.length > max ? full.slice(0, max) : full;
+}
+
 /**
- * Only harnesses with a documented non-editing mode are allowed. Claude Code:
- * "-p" (print) with "--permission-mode plan" (no edits). Others: not supported.
+ * Hermes argv for the Butler: one-shot (-z prints only the final answer), --ignore-rules
+ * (no AGENTS.md/memory/skills auto-injection) and a read-only toolset (-t).
  */
-export function readOnlyCliAdapter(harness: string, cwd: string): ButlerHarnessAdapter | undefined {
+export function hermesButlerArgs(prompt: string, toolsets = HERMES_BUTLER_TOOLSETS): string[] {
+  const t = toolsets && /^[A-Za-z0-9_,:-]+$/.test(toolsets) ? toolsets : HERMES_BUTLER_TOOLSETS;
+  return ["-z", prompt, "--ignore-rules", "-t", t];
+}
+
+/**
+ * Only harnesses with a non-editing mode are allowed:
+ * - Claude Code: "-p" (print) with "--permission-mode plan" (no edits).
+ * - Hermes (v0.22.5+): "-z" one-shot + "--ignore-rules" + read-only toolset, no shell, timeout.
+ * Others: not supported.
+ */
+export function readOnlyCliAdapter(harness: string, cwd: string, cli: HarnessCliOptions = {}): ButlerHarnessAdapter | undefined {
+  if (harness === "hermes") {
+    const bin = cli.cliCommand || "hermes";
+    const timeoutMs = cli.timeoutMs ?? HERMES_BUTLER_TIMEOUT_MS;
+    return {
+      id: "hermes",
+      ask: async (input) => {
+        if (path.isAbsolute(bin) && !existsSync(bin)) throw new Error("hermes não encontrado em " + bin);
+        let out: string;
+        try {
+          out = await runNoShell(bin, hermesButlerArgs(buildButlerPrompt(input, MAX_ARGV_PROMPT), cli.toolsets), { timeoutMs, cwd });
+        } catch (e) {
+          if ((e as { code?: string }).code === "ENOENT") throw new Error("hermes não instalado/encontrado no PATH (configure harnesses.hermes.cliCommand)");
+          throw new Error("hermes: " + (e as Error).message);
+        }
+        const text = out.replace(/\u001b\[[0-9;]*m/g, "").trim();
+        if (!text) throw new Error("hermes respondeu vazio");
+        return text;
+      },
+    };
+  }
   if (harness !== "claude") return undefined;
   return {
     id: "claude",
     ask: ({ persona, facts, question }) =>
       new Promise((resolve, reject) => {
-        const prompt = (persona ? persona + "\n\n" : "") + "Fatos observados:\n" + facts.map((f) => "- " + f.label).join("\n") + "\n\nPergunta: " + question + "\nResponda separando Fatos observados de Recomendação. Não execute nada.";
-        const child = spawn("claude", ["-p", "--permission-mode", "plan"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+        const prompt = buildButlerPrompt({ persona, facts, question });
+        const child = spawn(cli.cliCommand || "claude", ["-p", "--permission-mode", "plan"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
         let out = "";
         const timer = setTimeout(() => {
           child.kill();
           reject(new Error("timeout"));
-        }, 60_000);
+        }, cli.timeoutMs ?? 60_000);
         child.stdout.on("data", (d: Buffer) => (out += d.toString()));
         child.on("error", (e) => {
           clearTimeout(timer);

@@ -13,6 +13,9 @@ export interface ButlerPersonaConfig {
   allowHarnessCall: boolean;
 }
 
+/** Per-harness CLI settings (e.g. harnesses.hermes.cliCommand). */
+export type HarnessesConfig = Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string }>;
+
 export type DiscoveryConfig = Record<string, { dir?: string; exportFile?: string; limit?: number }>;
 
 export interface ButlerConfig {
@@ -32,6 +35,8 @@ export interface ButlerConfig {
   connectors: unknown[];
   butler: ButlerPersonaConfig;
   discovery: DiscoveryConfig;
+  /** harnesses: per-harness CLI path / enable flag / Butler timeout. */
+  harnesses: HarnessesConfig;
   /** Config file actually read (if any). */
   configFile?: string;
 }
@@ -63,6 +68,7 @@ interface FileConfig {
   connectors?: unknown[];
   butler?: { personaFile?: string; harness?: string; allowHarnessCall?: boolean };
   discovery?: DiscoveryConfig;
+  harnesses?: Record<string, { cliCommand?: string; enabled?: boolean; timeoutMs?: number; toolsets?: string } | null>;
 }
 
 export function loadConfig(cwd = process.cwd()): ButlerConfig {
@@ -96,6 +102,21 @@ export function loadConfig(cwd = process.cwd()): ButlerConfig {
   if (process.env.BUTLER_CLAUDE_SESSIONS_DIR) discovery.claude = { ...discovery.claude, dir: resolveP(process.env.BUTLER_CLAUDE_SESSIONS_DIR) };
   if (process.env.BUTLER_CODEX_SESSIONS_DIR) discovery.codex = { ...discovery.codex, dir: resolveP(process.env.BUTLER_CODEX_SESSIONS_DIR) };
 
+  const harnesses: HarnessesConfig = {};
+  for (const [id, v] of Object.entries(file.harnesses ?? {})) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id)) continue;
+    const o = v && typeof v === "object" ? v : {};
+    const cli = typeof o.cliCommand === "string" ? o.cliCommand.trim() : "";
+    harnesses[id] = {
+      // Path (has a slash) -> resolved; plain name -> looked up on PATH. Never run through a shell.
+      ...(cli ? { cliCommand: /[\/]/.test(cli) ? resolveP(cli) : cli } : {}),
+      ...(o.enabled === false ? { enabled: false } : {}),
+      ...(Number(o.timeoutMs) > 0 ? { timeoutMs: Math.min(600_000, Number(o.timeoutMs)) } : {}),
+      ...(typeof o.toolsets === "string" && /^[A-Za-z0-9_,:-]*$/.test(o.toolsets) ? { toolsets: o.toolsets } : {}),
+    };
+  }
+  if (process.env.BUTLER_HERMES_CLI) harnesses.hermes = { ...harnesses.hermes, cliCommand: resolveP(process.env.BUTLER_HERMES_CLI) };
+
   const personaRaw = process.env.BUTLER_PERSONA_FILE || file.butler?.personaFile;
   return {
     host: process.env.HOST || file.host || "127.0.0.1",
@@ -113,6 +134,7 @@ export function loadConfig(cwd = process.cwd()): ButlerConfig {
       allowHarnessCall: file.butler?.allowHarnessCall === true,
     },
     discovery,
+    harnesses,
     ...(hasFile ? { configFile: cfgPath } : {}),
   };
 }

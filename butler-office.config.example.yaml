@@ -25,8 +25,19 @@ butler:
   # Caminho para o SEU arquivo de persona (ex.: ROTOM.md). Lido sem cópia.
   # personaFile: "~/agentes/ROTOM.md"
   # Harness fixo opcional para a conversa — só é chamado com allowHarnessCall: true.
-  # harness: claude
+  # harness: claude      # ou: hermes (Hermes Agent v0.22.5+, one-shot -z somente leitura)
   allowHarnessCall: false
+
+# Harnesses de primeira classe com caminho/limites próprios (opcional).
+# Hermes: ligado quando configurado aqui ou quando butler.harness: hermes.
+#   - executa: hermes -z "<prompt>"  (one-shot, só a resposta final no stdout)
+#   - descobre sessões: hermes sessions list --limit 40 (sem shell, timeout curto)
+#   - retoma: hermes --resume <id>
+# harnesses:
+#   hermes:
+#     cliCommand: "C:/Users/<você>/AppData/Local/hermes/bin/hermes.exe"   # ou só "hermes" se estiver no PATH
+#     timeoutMs: 120000          # tempo máximo da resposta do Mordomo via Hermes
+#     toolsets: session_search   # ferramentas liberadas na conversa (somente leitura)
 
 # Descoberta de sessões existentes (somente metadados; sem CLI, sem login).
 # Sem configuração, usa os padrões de cada CLI (~/.claude/projects, ~/.codex/sessions).

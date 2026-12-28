@@ -54,7 +54,24 @@ No terminal aparece **uma vez** o token de acesso. Cole na tela de login (ou def
   - Responde só com **fatos observados** (sessões descobertas, Frentes e notas que **você** abriu) e separa **Inferência / Recomendação**.
   - Nunca retoma, delega nem altera repositórios (`executed: []`).
   - O histórico fica em `<dataDir>/butler-chat.json`.
-- **Harness fixo** (`butler.harness`): opcional, e só é chamado com `allowHarnessCall: true`. Hoje isso funciona apenas com `claude -p --permission-mode plan`.
+- **Harness fixo** (`butler.harness`): opcional, e só é chamado com `allowHarnessCall: true`. Funciona com `claude -p --permission-mode plan` e com **Hermes** (`hermes -z "<prompt>" --ignore-rules -t session_search`: one-shot, sem shell, timeout configurável e fallback limpo para a resposta só com fatos observados se o Hermes falhar).
+
+### Hermes Agent (primeira classe)
+
+Validado com o Hermes Agent v0.22.5. Liga quando `harnesses.hermes` está no config ou quando `butler.harness: hermes`:
+
+```yaml
+butler:
+  personaFile: "E:/Projetos/segundo-cerebro/06-Setup/CONTRATO.md"
+  harness: hermes
+  allowHarnessCall: true
+harnesses:
+  hermes:
+    cliCommand: "C:/Users/<você>/AppData/Local/hermes/bin/hermes.exe"
+```
+
+- **Execução**: `hermes -z "<prompt>"` (só a resposta final no stdout).
+- **Descoberta**: `hermes sessions list --limit 40` → sessões `origin: existing`, `activityState: observed`, retomada `hermes --resume <id>`. Sem o Hermes instalado a lista fica vazia (nada é inventado).
 - **Ações explícitas:** delegar, retomar e criar skill, hook ou gate continuam nos endpoints e botões de ação.
 
 **Frentes de trabalho e sessões existentes:**

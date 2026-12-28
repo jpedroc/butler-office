@@ -39,7 +39,7 @@ export const observedLabel = (iso?: string) => "Última atividade observada: " +
 export const fillResume = (tpl: string | undefined, id: string) => (tpl ? tpl.replace(/\{id\}/g, id) : undefined);
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{3,99}$/;
 
-function existing(harness: string, tpl: string | undefined, source: string, m: { id: string; cwd?: string; branch?: string; startedAt?: string; lastActivityAt?: string; title?: string }): DiscoveredSession {
+export function existing(harness: string, tpl: string | undefined, source: string, m: { id: string; cwd?: string; branch?: string; startedAt?: string; lastActivityAt?: string; title?: string }): DiscoveredSession {
   return {
     key: harness + ":" + m.id,
     id: m.id,

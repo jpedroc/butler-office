@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { BLOCKED_DISCOVERY, exportFileProvider, type ConnectorDiscovery, type DiscoveryOptions } from "./discovery.js";
 import type { DiscoveredSession, DiscoverySupport } from "../shared/types.js";
 import { spawn } from "node:child_process";
@@ -33,6 +35,8 @@ export interface CliConnectorOptions {
 
 /** Returns true when an executable is resolvable on PATH. */
 export function commandExists(cmd: string): Promise<boolean> {
+  // Absolute/relative paths (e.g. C:/Users/x/AppData/Local/hermes/bin/hermes.exe): check the file itself.
+  if (path.isAbsolute(cmd) || /[\\/]/.test(cmd)) return Promise.resolve(existsSync(cmd));
   return new Promise((resolve) => {
     const isWin = process.platform === "win32";
     const probe = spawn(isWin ? "where" : "sh", isWin ? [cmd] : ["-c", "command -v " + JSON.stringify(cmd)], {

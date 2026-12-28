@@ -39,6 +39,7 @@ const { app, bus } = createApp({
   simulatedDelayMs: Number(process.env.BUTLER_SIM_DELAY_MS ?? 45000),
   butler: config.butler,
   discovery: config.discovery,
+  harnesses: config.harnesses,
   webDir,
 });
 
