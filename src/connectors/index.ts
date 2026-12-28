@@ -10,6 +10,7 @@ export * from "./types.js";
 export * from "./registry.js";
 export * from "./hooks.js";
 export * from "./custom.js";
+export * from "./discovery.js";
 export { CliHarnessConnector, commandExists } from "./base.js";
 
 export const BUILTIN_CONNECTORS = {

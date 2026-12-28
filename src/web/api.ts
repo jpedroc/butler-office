@@ -1,4 +1,16 @@
 import type { ConnectorInfo, HealthStatus, HookSyncResult } from "../connectors/types";
+import type {
+  BrainNote,
+  BrainTree,
+  ButlerChatReply,
+  ButlerStatus,
+  DiscoveredSession,
+  HarnessDiscoveryReport,
+  OfficeStatus,
+  SecurityStatus,
+  Workfront,
+  WorkfrontBoard,
+} from "../shared/types";
 import type { Agent, FileConflict, Gate, Hook, InboxItem, PipeRun, PipeTemplate, Project, Session, SessionDiff, Skill, UsageMetrics } from "../shared/types";
 
 export type ConnectorView = ConnectorInfo & { health: HealthStatus };
@@ -33,6 +45,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     headers: body !== undefined ? { "content-type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 401 && !url.startsWith("/api/auth/login")) window.dispatchEvent(new Event("butler:unauthorized"));
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error((data as { error?: string }).error ?? "Erro " + res.status);
@@ -40,7 +53,23 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
-  health: () => req<{ ok: boolean; brainDir: string }>("GET", "/api/health"),
+  health: () => req<{ ok: boolean; mode: string }>("GET", "/api/health"),
+  authSession: () => req<{ authenticated: boolean }>("GET", "/api/auth/session"),
+  authStatus: () => req<{ authenticated: true; security: SecurityStatus }>("GET", "/api/auth/status"),
+  login: (token: string) => req<{ ok: true }>("POST", "/api/auth/login", { token }),
+  logout: () => req<{ ok: true }>("POST", "/api/auth/logout"),
+  status: () => req<OfficeStatus>("GET", "/api/status"),
+  brainTree: () => req<BrainTree>("GET", "/api/brain/tree"),
+  brainNote: (path: string) => req<BrainNote>("GET", "/api/brain/note?path=" + encodeURIComponent(path)),
+  butlerStatus: () => req<ButlerStatus>("GET", "/api/butler/status"),
+  butlerChat: (message: string) => req<ButlerChatReply>("POST", "/api/butler/chat", { message }),
+  board: () => req<WorkfrontBoard>("GET", "/api/workfronts/board"),
+  createWorkfront: (b: { name: string; description?: string; repos: string[] }) => req<Workfront>("POST", "/api/workfronts", b),
+  deleteWorkfront: (id: string) => req<void>("DELETE", "/api/workfronts/" + id),
+  linkSession: (id: string, key: string) => req<Workfront>("POST", "/api/workfronts/" + id + "/sessions", { key }),
+  unlinkSession: (id: string, key: string) => req<Workfront>("DELETE", "/api/workfronts/" + id + "/sessions/" + encodeURIComponent(key)),
+  discovered: () => req<{ sessions: DiscoveredSession[] }>("GET", "/api/sessions/discovered"),
+  discoveryReport: () => req<{ harnesses: HarnessDiscoveryReport[] }>("GET", "/api/harnesses/discovery-report"),
   projects: () => req<Project[]>("GET", "/api/projects"),
   createProject: (b: { name: string; description?: string; repoPath?: string }) => req<Project>("POST", "/api/projects", b),
   connectors: () => req<ConnectorView[]>("GET", "/api/connectors"),

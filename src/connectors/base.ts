@@ -1,3 +1,5 @@
+import { BLOCKED_DISCOVERY, exportFileProvider, type ConnectorDiscovery, type DiscoveryOptions } from "./discovery.js";
+import type { DiscoveredSession, DiscoverySupport } from "../shared/types.js";
 import { spawn } from "node:child_process";
 import type { AvatarSpec, Capability, HarnessConnector, HealthStatus, TaskRequest, TaskResult } from "./types.js";
 import {
@@ -25,6 +27,8 @@ export interface CliConnectorOptions {
   hookTranslator?: HookTranslator;
   /** Force simulation (tests / demo). Also enabled with BUTLER_SIMULATE=1. */
   simulate?: boolean;
+  /** Existing-session discovery (defaults to blocked). */
+  discovery?: ConnectorDiscovery;
 }
 
 /** Returns true when an executable is resolvable on PATH. */
@@ -74,6 +78,7 @@ export class CliHarnessConnector implements HarnessConnector {
   private readonly buildArgs: (task: TaskRequest) => string[];
   private readonly translator: HookTranslator;
   private readonly forceSimulate: boolean;
+  private readonly discovery: ConnectorDiscovery;
 
   constructor(opts: CliConnectorOptions) {
     this.id = opts.id;
@@ -86,6 +91,18 @@ export class CliHarnessConnector implements HarnessConnector {
     this.translator = opts.hookTranslator ?? wrapperHookTranslator;
     this.hookFile = this.translator.file;
     this.forceSimulate = opts.simulate ?? false;
+    this.discovery = opts.discovery ?? BLOCKED_DISCOVERY;
+  }
+
+  get discoverySupport(): DiscoverySupport {
+    return this.discovery.support;
+  }
+
+  /** Read-only listing; an exportFile (user-maintained JSON) works for any harness. */
+  async discoverSessions(opts: DiscoveryOptions = {}): Promise<DiscoveredSession[]> {
+    if (opts.exportFile) return exportFileProvider(this.id, this.discovery.support.resumeCommandTemplate)(opts);
+    if (!this.discovery.provider || this.discovery.support.status !== "supported") return [];
+    return this.discovery.provider(opts);
   }
 
   private simulated(): boolean {

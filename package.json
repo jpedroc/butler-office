@@ -9,7 +9,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx watch --ignore ./demo-brain/** src/server/index.ts",
+    "dev": "tsx watch --ignore ./demo-brain/** --ignore ./.butler-data/** src/server/index.ts",
     "build": "tsc -p tsconfig.json --noEmit && vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/server/index.js",
     "test": "vitest run",
@@ -17,7 +17,9 @@
     "init-brain": "tsx src/setup/cli.ts",
     "screenshots": "node scripts/screenshots.mjs",
     "setup": "tsx src/setup/setup-cli.ts",
-    "sync-hooks": "tsx src/setup/sync-hooks-cli.ts"
+    "sync-hooks": "tsx src/setup/sync-hooks-cli.ts",
+    "demo": "node dist/server/server/index.js --demo",
+    "screenshots:real": "node scripts/screenshots-real.mjs"
   },
   "dependencies": {
     "express": "^4.21.2",

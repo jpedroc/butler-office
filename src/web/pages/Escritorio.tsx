@@ -231,7 +231,7 @@ export function Escritorio({ projects, connectors, pipeRuns, onOpenPipe, conflic
           </>
         )}
         <div className="chat">
-          <h3>💬 Chat do Mordomo {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
+          <h3>💬 Comandos do Mordomo (ações) {chatProject && <span className="muted small">· {chatProject.name}</span>}</h3>
           <div className="chat-log">
             {chatLog.slice(-5).map((m, i) => (
               <div key={i} className={"bubble " + m.who}>{m.text}</div>

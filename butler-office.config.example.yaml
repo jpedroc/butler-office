@@ -1,13 +1,39 @@
-# Copie para butler-office.config.yaml (ignorado pelo git).
-# Sem este arquivo, o Butler Office usa ./demo-brain com projetos de exemplo.
+# Copie para butler-office.config.yaml (ignorado pelo git). Nada pessoal vai para o repositório.
 
-# Pasta do seu segundo cérebro. O app só CRIA o que faltar, nunca sobrescreve notas.
+# "real" (padrão): nunca semeia projetos, sessões ou pipes de demonstração.
+# "demo": usa ./demo-brain com dados de exemplo (equivale a BUTLER_DEMO=1 / npm run demo).
+mode: real
+
+# Seu segundo cérebro — SOMENTE LEITURA no modo real (o Butler nunca escreve aqui).
 # Windows: brainDir: "D:/Notas/segundo-cerebro"
 # Linux/macOS: brainDir: "~/segundo-cerebro"
-brainDir: "./demo-brain"
+# brainDir: "~/segundo-cerebro"
 
+# Estado gravável do Butler: projetos, agentes, hooks, gates, pipes, logs, Frentes,
+# histórico do Mordomo e auth.token (0600). Não pode ficar dentro do brainDir.
+dataDir: "./.butler-data"
+
+# Só loopback (127.0.0.1, ::1 ou localhost). 0.0.0.0/IP de rede são recusados.
 host: 127.0.0.1
 port: 4747
+
+# Token: defina BUTLER_AUTH_TOKEN no ambiente ou deixe o Butler gerar <dataDir>/auth.token
+# (mostrado uma vez no terminal). Necessário na UI, na API e no /mcp.
+
+# Mordomo conversacional
+butler:
+  # Caminho para o SEU arquivo de persona (ex.: ROTOM.md). Lido sem cópia.
+  # personaFile: "~/agentes/ROTOM.md"
+  # Harness fixo opcional para a conversa — só é chamado com allowHarnessCall: true.
+  # harness: claude
+  allowHarnessCall: false
+
+# Descoberta de sessões existentes (somente metadados; sem CLI, sem login).
+# Sem configuração, usa os padrões de cada CLI (~/.claude/projects, ~/.codex/sessions).
+# discovery:
+#   claude: { dir: "~/.claude/projects" }
+#   codex:  { dir: "~/.codex/sessions" }
+#   nitro:  { exportFile: "~/nitro-sessoes.json" }   # JSON exportado por você: [{ id, cwd, branch, lastActivityAt }]
 
 # true = simula todos os harnesses (útil para testar roteamento sem CLIs)
 simulate: false
@@ -15,7 +41,7 @@ simulate: false
 # Conectores sem código (opcional). Também dá para plugar pela UI
 # (Projetos & Conectores → "+ Adicionar conector"), pela API (POST /api/connectors),
 # pelo MCP (register_connector) ou pelo chat ("plugar opencode").
-# Os criados pela UI/API/MCP ficam em <brainDir>/06-Setup/connectors/<id>.json.
+# Os criados pela UI/API/MCP ficam em <dataDir>/06-Setup/connectors/<id>.json (demo: <demo-brain>/06-Setup/...).
 # Placeholders em argsTemplate: {{prompt}} {{projectId}} {{taskId}} {{capabilities}} {{branch}} {{cwd}}
 # connectors:
 #   - id: opencode

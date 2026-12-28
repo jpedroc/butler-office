@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type ConnectorView, type SetupResult } from "../api";
 import { Badge, Card } from "../ui";
 
@@ -14,10 +14,6 @@ export function SetupInteligente({ connectors, refresh, notify }: Props) {
   const [harness, setHarness] = useState("");
   const [busy, setBusy] = useState<"" | "discover" | "bootstrap">("");
   const [result, setResult] = useState<SetupResult | null>(null);
-
-  useEffect(() => {
-    api.health().then((h) => setBrainDir((b) => b || h.brainDir)).catch(() => undefined);
-  }, []);
 
   const go = async (kind: "discover" | "bootstrap") => {
     if (!projectsDir.trim()) return notify("Informe a pasta de projetos", true);
@@ -48,7 +44,7 @@ export function SetupInteligente({ connectors, refresh, notify }: Props) {
       >
         <div className="form-row">
           <input placeholder="Pasta de projetos (ex.: ~/projetos)" value={projectsDir} onChange={(e) => setProjectsDir(e.target.value)} aria-label="Pasta de projetos" />
-          <input placeholder="Pasta do segundo cérebro" value={brainDir} onChange={(e) => setBrainDir(e.target.value)} aria-label="Pasta do segundo cérebro" />
+          <input placeholder="Pasta de dados (vazio = padrão do Butler)" value={brainDir} onChange={(e) => setBrainDir(e.target.value)} aria-label="Pasta do segundo cérebro" />
         </div>
         <div className="form-row">
           <select value={harness} onChange={(e) => setHarness(e.target.value)} aria-label="Harness para IA">

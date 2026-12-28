@@ -1,3 +1,4 @@
+import { assertSafeHook } from "./security.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ConnectorRegistry, RouteDecision } from "../connectors/registry.js";
@@ -501,6 +502,7 @@ export class OfficeBus {
     const event = input.event ?? "sessionStart";
     if (!HOOK_EVENTS.includes(event)) throw new ValidationError("evento inválido: " + event);
     const harnesses = this.validateHarnesses(input.harnesses);
+    assertSafeHook({ action: input.action, command: input.command });
     await this.checkSecrets((input.action ?? "") + " " + (input.command ?? ""));
     return this.hooks.create({
       name: input.name.trim(),

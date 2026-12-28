@@ -41,14 +41,14 @@ export const BRAIN_DIRS = [
  * Creates ONLY missing folders/files. Existing notes are never touched:
  * files are opened with the exclusive "wx" flag, so an existing path is skipped.
  */
-export async function initBrain(dir: string, opts: { projects?: ProjectSeed[] } = {}): Promise<InitResult> {
+export async function initBrain(dir: string, opts: { projects?: ProjectSeed[]; setupOnly?: boolean } = {}): Promise<InitResult> {
   const root = path.resolve(dir);
   const result: InitResult = { dir: root, created: [], skipped: [] };
   await mkdir(root, { recursive: true });
-  for (const d of BRAIN_DIRS) await mkdir(path.join(root, d), { recursive: true });
+  for (const d of BRAIN_DIRS) if (!(opts.setupOnly && d === "00-Indice")) await mkdir(path.join(root, d), { recursive: true });
 
   const files: Array<[string, string]> = [
-    ["00-Indice/README.md", INDEX_README],
+    ...(opts.setupOnly ? [] : ([["00-Indice/README.md", INDEX_README]] as Array<[string, string]>)),
     ["04-Reflexoes/APRENDIZADOS.md", APRENDIZADOS],
     ["06-Setup/CONTRATO.md", CONTRATO],
     ["06-Setup/capabilities.yaml", CAPABILITIES_YAML],

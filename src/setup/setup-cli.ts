@@ -9,7 +9,7 @@ const arg = (name: string) => {
 };
 
 const config = loadConfig();
-const brainDir = arg("brain") ?? config.brainDir;
+const brainDir = arg("brain") ?? config.stateDir;
 const projectsDir = arg("projects");
 if (!projectsDir) {
   console.error("Uso: npm run setup -- --projects <pasta-de-projetos> [--brain <segundo-cerebro>] [--harness claude] [--no-ai]");
